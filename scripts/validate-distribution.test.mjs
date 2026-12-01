@@ -72,7 +72,20 @@ test('common harness validator passes on valid layout and rejects drift, workflo
   await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /declared secrets/);
   await writeFile(wfPath, origWf);
 
-  // 3. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
+  // 3. Reject invalid ops-automation template manifest or missing operations review layer.
+  const opsTplPath = join(base, 'harness/templates/ops/ops-automation.cloudflare-d1.json');
+  const origOpsTpl = await readFile(opsTplPath, 'utf8');
+  await writeFile(opsTplPath, JSON.stringify({ schemaVersion: 2, stack: 'unknown' }));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /invalid ops manifest template/);
+  await writeFile(opsTplPath, origOpsTpl);
+
+  const layersPath = join(base, 'review-lint/lib/review-layers.mjs');
+  const origLayers = await readFile(layersPath, 'utf8');
+  await writeFile(layersPath, origLayers.replace("'operations'", "'other'"));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /missing operations review layer/);
+  await writeFile(layersPath, origLayers);
+
+  // 4. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
   const leakPath = join(base, 'harness/leak-test.md');
   for (const [label, text, pattern] of [
     ['slack channel id', 'Channel: C0TESTCHAN12\n', /slack_channel_id/],

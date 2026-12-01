@@ -32,10 +32,15 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | --- | --- | --- |
 | `.baynex/harness/COMMON_HARNESS.md` | 共通ルール・10 原則・強制手段対応表 | 正本から上書き同期 |
 | `.baynex/harness/CODE_STANDARDS_COMMON.md` | 緩いコード基準 | 正本から上書き同期 |
+| `.baynex/harness/OPS_AUTOMATION_BLUEPRINT.md` | AI 中心の開発・運用自動化青写真 | 正本から上書き同期 |
+| `.baynex/harness/OPERATIONS_STANDARD.md` | 運用自動化 5 領域の標準契約（Migrate/Seed/Observe/Secure/Release） | 正本から上書き同期 |
 | `.baynex/harness/skills/baynex-dev/` | 6 プレイブック・原則・pstack MIT 帰属 | 正本から上書き同期 |
-| `.baynex/harness/scripts/quality-gate.mjs` | 最小ハード境界検査（構文・NUL・秘密情報） | 正本から上書き同期 |
+| `.baynex/harness/scripts/quality-gate.mjs` | 最小ハード境界検査（構文・NUL・秘密情報・運用致命境界） | 正本から上書き同期 |
+| `.baynex/harness/scripts/ops-check.mjs` | 運用自動化安全性・健全性チェッカー（PR 破壊的 DDL・ルール・シード・マニフェスト） | 正本から上書き同期 |
+| `.baynex/harness/templates/ops/` | スタック別運用マニフェスト・構造化ロガー・ヘルスチェック WF・ランブックひな形 | 正本から上書き同期 |
 | `.baynex/harness/hooks/pre-commit` | 任意の軽量 Git hook | 正本から上書き同期 |
 | `.baynex/harness/manifest.json` | 同期メタデータ・SHA-256 ダイジェスト | 正本から更新 |
+| `.baynex/ops-automation.json` | プロジェクト固有の運用自動化契約（`--stack` / `ops-init` 指定時のみ作成） | 既存ファイルを保持 |
 | `.agents/skills/baynex-dev/SKILL.md` | Codex / Antigravity 用薄アダプタ | 正本から上書き同期 |
 | `.claude/skills/baynex-dev/SKILL.md` | Claude Code 用薄アダプタ | 正本から上書き同期 |
 | `AGENTS.md` / `CLAUDE.md` | 薄いプロジェクト固有設定 + 管理ブロック | 管理ブロック内のみ更新（固有部は保持） |
@@ -59,6 +64,10 @@ node /path/to/harness/scripts/baynex-harness.mjs check --target /path/to/your-pr
 # 最小品質ゲートだけを実行（対象リポジトリ内で単体実行可能）
 node .baynex/harness/scripts/quality-gate.mjs
 node .baynex/harness/scripts/quality-gate.mjs --staged
+
+# 運用自動化マニフェストの初期化と PR 差分/全体チェック
+node /path/to/harness/scripts/baynex-harness.mjs ops-init --target /path/to/your-project --stack cloudflare-d1
+node .baynex/harness/scripts/ops-check.mjs --base origin/main
 ```
 
 ### 4. 任意の軽量 Git pre-commit hook の導入

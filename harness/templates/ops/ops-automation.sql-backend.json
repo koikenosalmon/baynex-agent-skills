@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "stack": "sql-backend",
+  "service": "example-sql-api",
+  "migrations": {
+    "status": "enabled",
+    "tool": "sql-migrations",
+    "directories": [
+      "db/migrations"
+    ],
+    "legacyBaselineUntil": null,
+    "dryRunCommand": "npm run db:migrate:dry-run",
+    "applyWorkflow": ".github/workflows/deploy.yml",
+    "rollbackStrategy": "expand-contract + db-snapshot-restore"
+  },
+  "seeding": {
+    "status": "enabled",
+    "syntheticOnly": true,
+    "directories": [
+      "db/seeds"
+    ],
+    "seedCommand": "npm run db:seed",
+    "resetCommand": "npm run db:reset"
+  },
+  "observability": {
+    "status": "partial",
+    "structuredLogging": true,
+    "healthEndpoint": "/healthz",
+    "errorAlertChannel": "slack",
+    "costAlertConfigured": false,
+    "runbookPath": "docs/runbooks/incident.md"
+  },
+  "security": {
+    "status": "partial",
+    "rateLimiting": true,
+    "authSpikeAlert": false,
+    "auditLogEnabled": true,
+    "dependencyAuditWorkflow": ".github/workflows/ops-health-check.yml"
+  },
+  "release": {
+    "status": "partial",
+    "previewEnabled": true,
+    "postDeployHealthCheck": true,
+    "shaReadbackVerified": false,
+    "rollbackProcedureDoc": "docs/runbooks/incident.md"
+  }
+}

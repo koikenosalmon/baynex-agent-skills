@@ -5,6 +5,7 @@ import { availableParallelism } from 'node:os';
 import { basename, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { runOpsCheck } from './ops-check.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -186,6 +187,16 @@ export async function runQualityGate({ target = process.cwd(), staged = false } 
     await Promise.all(Array.from({ length: concurrency }, worker));
   }
 
+  const opsCheck = await runOpsCheck({ target: repoRoot, staged });
+  for (const err of opsCheck.errors) {
+    failures.push({
+      kind: `ops:${err.kind}`,
+      file: err.file,
+      ...(err.line ? { line: err.line } : {}),
+      detail: err.detail,
+    });
+  }
+
   failures.sort((a, b) => `${a.file}:${a.line ?? 0}:${a.kind}`.localeCompare(`${b.file}:${b.line ?? 0}:${b.kind}`));
   return {
     ok: failures.length === 0,
@@ -193,6 +204,8 @@ export async function runQualityGate({ target = process.cwd(), staged = false } 
     checkedFiles: files.length,
     jsFilesChecked: jsFiles.length,
     failures,
+    warnings: opsCheck.warnings,
+    opsSummary: opsCheck.summary,
   };
 }
 
@@ -229,7 +242,8 @@ if (isCliEntrypoint(import.meta.url)) {
       if (options.json) {
         console.log(JSON.stringify(result, null, 2));
       } else if (result.ok) {
-        console.log(`quality-gate ok (mode=${result.mode}, checked=${result.checkedFiles}, js=${result.jsFilesChecked})`);
+        const warnCount = result.warnings?.length ?? 0;
+        console.log(`quality-gate ok (mode=${result.mode}, checked=${result.checkedFiles}, js=${result.jsFilesChecked}, opsWarnings=${warnCount})`);
       } else {
         console.error(`quality-gate failed (${result.failures.length} issue(s)):`);
         for (const item of result.failures) {

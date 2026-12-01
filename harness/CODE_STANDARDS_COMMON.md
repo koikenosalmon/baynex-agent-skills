@@ -17,7 +17,8 @@
 - 1 モジュールは 1 変更理由を持つ。画面描画・状態遷移・永続化・通信・入力検証を無闇に混在させない。
 - 公開契約（URL・DB 列・環境変数・storage key・イベント名・API/MCP 契約）は移行計画と互換テストなしに破壊しない。
 - **モジュールサイズ（目安・CI ハードゲートなし）**: 400 行前後を目安とし、責務が肥大化したり判断AIから指摘されたタイミングで分割する。行数超過だけで CI や commit を落とさない。
-- **最小ハード境界（機械強制）**: JS/MJS/CJS の構文検証、ソース内 NUL バイト禁止、秘密情報・鍵ファイル誤混入防止（`.baynex/harness/scripts/quality-gate.mjs`）。言語固有のコンパイル/型検査（例: `tsc`, `dart analyze`, `pytest`）は各プロジェクトの既存 CI に従う。
+- **最小ハード境界（機械強制）**: JS/MJS/CJS の構文検証、ソース内 NUL バイト禁止、秘密情報・鍵ファイル誤混入防止、無注釈の破壊的 DB 操作・全開放セキュリティルール拒否（`.baynex/harness/scripts/quality-gate.mjs` / `ops-check.mjs`）。言語固有のコンパイル/型検査（例: `tsc`, `dart analyze`, `pytest`）は各プロジェクトの既存 CI に従う。
+- **運用標準（Migrate / Seed / Observe / Secure / Release）**: スキーマ変更は Expand-Contract、シードは冪等な合成データ専用、ログは構造化 JSON（秘密値・生 PII マスク）、特権操作は監査ログ記録を基本とし、細かな改善は `ops-check` の警告と判断AIレビューで継続修正する（詳細: [OPERATIONS_STANDARD.md](OPERATIONS_STANDARD.md)）。
 
 ## State, data contracts, and error handling
 

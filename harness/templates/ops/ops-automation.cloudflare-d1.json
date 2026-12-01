@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "stack": "cloudflare-d1",
+  "service": "example-worker-api",
+  "migrations": {
+    "status": "enabled",
+    "tool": "wrangler-d1",
+    "directories": [
+      "migrations"
+    ],
+    "legacyBaselineUntil": null,
+    "dryRunCommand": "npm run db:migrate:local",
+    "applyWorkflow": ".github/workflows/deploy.yml",
+    "rollbackStrategy": "expand-contract + d1-time-travel"
+  },
+  "seeding": {
+    "status": "planned",
+    "syntheticOnly": true,
+    "directories": [
+      "seeds"
+    ],
+    "seedCommand": "npm run db:seed:local",
+    "resetCommand": "npm run db:reset:local"
+  },
+  "observability": {
+    "status": "partial",
+    "structuredLogging": true,
+    "healthEndpoint": "/healthz",
+    "errorAlertChannel": "slack",
+    "costAlertConfigured": false,
+    "runbookPath": "docs/runbooks/incident.md"
+  },
+  "security": {
+    "status": "partial",
+    "rateLimiting": true,
+    "authSpikeAlert": false,
+    "auditLogEnabled": true,
+    "dependencyAuditWorkflow": ".github/workflows/ops-health-check.yml"
+  },
+  "release": {
+    "status": "partial",
+    "previewEnabled": true,
+    "postDeployHealthCheck": true,
+    "shaReadbackVerified": true,
+    "rollbackProcedureDoc": "docs/runbooks/incident.md"
+  }
+}
