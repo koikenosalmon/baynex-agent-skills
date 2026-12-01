@@ -7,6 +7,7 @@ const profiles = [
   ['domain', ['domain', 'aggregates', 'entities', 'value-objects', 'value_objects'], 'Use project terminology and follow invariants across construction, transitions and alternate entry points. Check aggregate ownership, value equality or identity where promised, and leakage of persistence or transport details.'],
   ['infrastructure', ['infrastructure', 'persistence', 'repositories', 'adapters', 'data'], 'Check how external records and failures map into domain contracts. Trace timeouts, retries, partial writes, rollback, cleanup and substitution of an adopted port.'],
   ['transport', ['api', 'http', 'controllers', 'routes', 'handlers'], 'Check input and output contracts, boundary validation, status/error translation and whether an alternate endpoint bypasses a shared use-case or domain invariant.'],
+  ['operations', ['migrations', 'seeds', 'ops', 'monitoring', 'security'], 'Check non-destructive expand-contract schema evolution, idempotent synthetic-only seeding, structured redacted logging without raw secrets or PII, auth/rate-limit/audit enforcement and safe rollback behavior.'],
   ['test', ['test', 'tests', '__tests__', 'spec'], 'Compare the stated behavior with setup, assertions and failure paths. Check whether doubles preserve contracts, including asynchronous failures.'],
 ];
 

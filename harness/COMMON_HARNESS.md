@@ -10,6 +10,7 @@
 | --- | --- |
 | コード調査・バグ修正・機能実装・リファクタ・波及確認・PR/反映 | [skills/baynex-dev/SKILL.md](skills/baynex-dev/SKILL.md) |
 | 共通の緩いコード基準・検証方針 | [CODE_STANDARDS_COMMON.md](CODE_STANDARDS_COMMON.md) |
+| 開発・運用自動化の全体青写真と 5 領域標準契約（Migrate/Seed/Observe/Secure/Release） | [OPS_AUTOMATION_BLUEPRINT.md](OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](OPERATIONS_STANDARD.md) |
 | プロジェクト固有 ID・制約・ビルド/テスト/配備手順 | リポジトリルートの `AGENTS.md`（管理ブロック外） |
 
 ## 2. ステアリング原則（pstack 適応・詳細: [principles.md](skills/baynex-dev/references/principles.md)）
@@ -32,8 +33,9 @@
 | ルール | 強制手段（機械検証 / 構造） |
 | --- | --- |
 | 構文破壊（JS/MJS/CJS）・NUL バイト・秘密情報漏洩・鍵ファイル誤コミット | `.baynex/harness/scripts/quality-gate.mjs`（CI / 任意 pre-commit hook） |
+| 無注釈の破壊的 DDL（DROP/TRUNCATE/RENAME/無条件 DELETE）・全開放 Firestore Rules・運用マニフェスト構文 | `.baynex/harness/scripts/ops-check.mjs`（`quality-gate` / `baynex-harness check` 統合） |
 | ハーネス整合・リンク切れ・同期鮮度 | `baynex-harness check` |
-| 設計・責務分割・行数・命名・エラー処理などのコード品質 | 判断AI（Decisions API PR 差分レビュー / `review-lint`）の指摘で修正（CI ハード失敗にしない） |
+| 設計・責務分割・行数・命名・エラー処理・運用安全性（Expand-Contract/ログ/監査/レート制限） | 判断AI（Decisions API PR 差分レビュー / `review-lint`）の指摘で修正（CI ハード失敗にしない） |
 | 管理資料（仕様・UI 定義・カタログ・テスト定義）の書込境界 | 認可済み Baynex MCP writer のみ（利用プロジェクトの `AGENTS.md` 設定に従う） |
 | 仕様・UI の方向性合意、可逆/不可逆の判断 | 人間レビュー + プレイブック判断（機械強制不可） |
 

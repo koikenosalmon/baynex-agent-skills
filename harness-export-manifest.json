@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "667c7f3b94156446be66173321a9e1a14f502661",
-  "exportedAt": "2026-12-01T01:19:33.667Z",
+  "sourceCommit": "48fc793318851084de4dcc79189dd3f0e41c93a0",
+  "exportedAt": "2026-12-01T04:14:03.505Z",
   "kitRepository": "koikenosalmon/baynex-agent-skills",
   "files": [
     {
@@ -11,13 +11,13 @@
     },
     {
       "path": "harness/CODE_STANDARDS_COMMON.md",
-      "sha256": "7edcf4124435d99dedca83a0f14099039261c15ab2cc29a640128da0cbfd296a",
-      "bytes": 4832
+      "sha256": "ec53c9eb6a7c9d29aff2eb57415625a3de96a0f3622635799bacd9086de3bbeb",
+      "bytes": 5345
     },
     {
       "path": "harness/COMMON_HARNESS.md",
-      "sha256": "b9ddcfc4dcb24a040630659a94addb05b1ef13dd56231eea9167e695f244e42c",
-      "bytes": 5188
+      "sha256": "3bcee3158beae3a7af83e95ffe36dd2d3dcb795cf86bc8f608ef6646ed9433a9",
+      "bytes": 5685
     },
     {
       "path": "harness/hooks/pre-commit",
@@ -25,19 +25,34 @@
       "bytes": 407
     },
     {
+      "path": "harness/OPERATIONS_STANDARD.md",
+      "sha256": "202c47a0e5995f28949ce1754d4468c03aa1a69f713bfb97d61ed17bcbdf63ab",
+      "bytes": 15106
+    },
+    {
+      "path": "harness/OPS_AUTOMATION_BLUEPRINT.md",
+      "sha256": "049ad64949ff43d71e8d0d09e64e7efc58324dc06ab3f97e2df6feaa1ca85082",
+      "bytes": 13047
+    },
+    {
       "path": "harness/README.md",
-      "sha256": "151e1048322bff2722eded2e6ca166e892a9a9c496375d9a4bffddf5b474651f",
-      "bytes": 5487
+      "sha256": "0dc5600c8d47a6ac49b19bb8256a5f0594655dc99a3baee8f4560806ad35d79c",
+      "bytes": 6592
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "ca85a36566b460cc709818e2290eb91eec2f1b524a3f0e831406f8c14f3a3a41",
-      "bytes": 24737
+      "sha256": "7f2ffd068ab6ad96461c083873f316e7f15e3d5a79b7c35bc8f5dcf62a6b8906",
+      "bytes": 28820
+    },
+    {
+      "path": "harness/scripts/ops-check.mjs",
+      "sha256": "4685268ed5e042d7fa031373bb687602879bb82200710fa4c3110792642bc785",
+      "bytes": 20236
     },
     {
       "path": "harness/scripts/quality-gate.mjs",
-      "sha256": "e15534eb1632be065a6e6eed33dc710ea16edc4065c9c0279307e8322b6dc3ca",
-      "bytes": 8937
+      "sha256": "c9fc525da6fc49aada7ea73312722aea28cb53c4079b2616631d7914fcb4f910",
+      "bytes": 9399
     },
     {
       "path": "harness/scripts/select-pr-review.mjs",
@@ -115,9 +130,39 @@
       "bytes": 805
     },
     {
+      "path": "harness/templates/ops/ops-automation.cloudflare-d1.json",
+      "sha256": "4efd11db672209574f20c4f241979018472f46e8b065decc8e15011040ab0ef6",
+      "bytes": 1237
+    },
+    {
+      "path": "harness/templates/ops/ops-automation.firebase-firestore.json",
+      "sha256": "ace05098238b0f841e690e6ac02c71bbf9447eca5c7e6b2aaa96fe4204ba7564",
+      "bytes": 1291
+    },
+    {
+      "path": "harness/templates/ops/ops-automation.sql-backend.json",
+      "sha256": "efcd93270aa0974b6bb176ee28ae7e54a82453e7021f7d77c7a8582e1d51a1ac",
+      "bytes": 1237
+    },
+    {
+      "path": "harness/templates/ops/ops-health-check.yml",
+      "sha256": "1a68db2b097198cfcd49105173c1d2be1d6ef7040827d77fc0b746711186ae35",
+      "bytes": 2804
+    },
+    {
+      "path": "harness/templates/ops/runbook-incident.md",
+      "sha256": "8bd0fdc3635d29d7d730eeb305b48d4c462884259093b59cb29ae2fa48e0f1f2",
+      "bytes": 2732
+    },
+    {
+      "path": "harness/templates/ops/structured-logger.mjs",
+      "sha256": "3ec2d0f325f62625d004daea9a4e1b194f246b3255f2a921e24e0490511ab715",
+      "bytes": 4059
+    },
+    {
       "path": "harness/templates/review-lint.minimal.json",
-      "sha256": "5ce9b2afcb21d4e1d655b93909fcc3c611230f2f721a065af2a659e021ef5c71",
-      "bytes": 126
+      "sha256": "0f45197ce8b33dcfd987c74701690bfc0b574952d72ced77c890e13cb8820b8c",
+      "bytes": 904
     },
     {
       "path": "review-lint/bin/pr-review.mjs",
@@ -216,8 +261,8 @@
     },
     {
       "path": "review-lint/lib/review-layers.mjs",
-      "sha256": "0e9ffa804aeb30a0263ea5987b8a7f4b270787566ca3733cfe5359be538e12bf",
-      "bytes": 2271
+      "sha256": "1a4fa5ea6a4501769c629240d5612e4b7abf75c5112e5044ad75ef87ace300c2",
+      "bytes": 2559
     },
     {
       "path": "review-lint/lib/rules.mjs",

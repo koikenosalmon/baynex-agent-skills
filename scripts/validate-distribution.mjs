@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateOpsManifest } from '../harness/scripts/ops-check.mjs';
 import { runQualityGate } from '../harness/scripts/quality-gate.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -143,14 +144,23 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
   const requiredHarnessFiles = [
     'harness/COMMON_HARNESS.md',
     'harness/CODE_STANDARDS_COMMON.md',
+    'harness/OPS_AUTOMATION_BLUEPRINT.md',
+    'harness/OPERATIONS_STANDARD.md',
     'harness/README.md',
     'harness/hooks/pre-commit',
     'harness/scripts/baynex-harness.mjs',
+    'harness/scripts/ops-check.mjs',
     'harness/scripts/quality-gate.mjs',
     'harness/scripts/select-pr-review.mjs',
     'harness/templates/caller-decisions-pr-review.yml',
     'harness/templates/caller-decisions-pr-review-cross-owner.yml',
     'harness/templates/review-lint.minimal.json',
+    'harness/templates/ops/ops-automation.cloudflare-d1.json',
+    'harness/templates/ops/ops-automation.firebase-firestore.json',
+    'harness/templates/ops/ops-automation.sql-backend.json',
+    'harness/templates/ops/ops-health-check.yml',
+    'harness/templates/ops/runbook-incident.md',
+    'harness/templates/ops/structured-logger.mjs',
     'review-lint/package.json',
     'review-lint/npm-shrinkwrap.json',
     'review-lint/README.md',
@@ -158,6 +168,7 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'review-lint/bin/review-lint.mjs',
     'review-lint/lib/pr-context-request.mjs',
     'review-lint/lib/gemini-pr-live.mjs',
+    'review-lint/lib/review-layers.mjs',
     'review-lint/schemas/decisions-request.schema.json',
     'review-lint/schemas/decisions-response.schema.json',
     '.github/workflows/decisions-pr-review.yml',
@@ -167,6 +178,16 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     const content = await readFile(join(baseDir, rel));
     assert(content.byteLength > 0, `${rel}: empty or missing common harness file`);
   }
+
+  // Validate Ops Automation Pack v1 templates and operations review layer.
+  for (const stack of ['cloudflare-d1', 'firebase-firestore', 'sql-backend']) {
+    const templateRel = `harness/templates/ops/ops-automation.${stack}.json`;
+    const parsed = JSON.parse(await readFile(join(baseDir, templateRel), 'utf8'));
+    const checked = validateOpsManifest(parsed);
+    assert(checked.ok && parsed.stack === stack, `${templateRel}: invalid ops manifest template: ${JSON.stringify(checked.errors)}`);
+  }
+  const reviewLayersText = await readFile(join(baseDir, 'review-lint/lib/review-layers.mjs'), 'utf8');
+  assert(reviewLayersText.includes("'operations'"), 'review-lint/lib/review-layers.mjs: missing operations review layer');
 
   // Top-level skills/baynex-dev/ and harness/skills/baynex-dev/ must remain identical.
   const topSkillFiles = await listFilesRecursive(join(baseDir, 'skills/baynex-dev'));

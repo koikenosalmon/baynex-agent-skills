@@ -1,8 +1,16 @@
 {
   "version": 1,
   "prContextPaths": [
-    "docs/review-context/"
+    "docs/review-context/",
+    ".baynex/ops-automation.json"
   ],
   "contextFiles": [],
-  "prReferencedContracts": []
+  "prReferencedContracts": [],
+  "conventions": [
+    "Database migrations must follow expand-contract (non-destructive) evolution; destructive DDL requires explicit justification and rollback/backup protection.",
+    "Dev, preview, and E2E seeds must be idempotent and use synthetic data only with zero real PII or production dumps.",
+    "Operational logs must be structured JSON with request/operation context and must never emit raw secrets, tokens, cookies, or unredacted PII.",
+    "Privileged mutations and auth boundaries must enforce authorization, rate limiting where applicable, and auditable event recording.",
+    "Release and background failure paths must preserve consistency, avoid silent error swallowing, and support post-deploy health verification."
+  ]
 }

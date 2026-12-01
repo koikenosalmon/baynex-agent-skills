@@ -72,7 +72,7 @@ node scripts/baynex-mcp-stdio.mjs --verify
 
 ## Common Harness & Decisions PR Review kit
 
-他プロジェクト（Node/TS・Flutter/Dart・Python など）へ、共通開発ハーネス（`COMMON_HARNESS.md`、`CODE_STANDARDS_COMMON.md`、`baynex-dev` スキル、最小品質ゲート `quality-gate.mjs`）と再利用可能な Decisions PR 差分レビュー（Gemini / OpenAI Decisions API）を 1 コマンドでインポート・再同期できます。詳細は [harness/README.md](harness/README.md) と [review-lint/README.md](review-lint/README.md) を参照してください。
+他プロジェクト（Node/TS・Flutter/Dart・Python など）へ、共通開発ハーネス（`COMMON_HARNESS.md`、`CODE_STANDARDS_COMMON.md`、`baynex-dev` スキル、最小品質ゲート `quality-gate.mjs`）、運用自動化パック v1（`OPS_AUTOMATION_BLUEPRINT.md`、`OPERATIONS_STANDARD.md`、`ops-check.mjs`、スタック別テンプレート `templates/ops/*`）、および再利用可能な Decisions PR 差分レビュー（Gemini / OpenAI Decisions API・`operations` レイヤ対応）を 1 コマンドでインポート・再同期できます。詳細は [harness/README.md](harness/README.md) と [review-lint/README.md](review-lint/README.md) を参照してください。
 
 ### 1 コマンドでの導入・再同期
 
@@ -80,21 +80,29 @@ node scripts/baynex-mcp-stdio.mjs --verify
 git clone --depth 1 https://github.com/koikenosalmon/baynex-agent-skills.git ../baynex-agent-skills
 
 # 初回インポート（.baynex/harness/、.agents/.claude スキルアダプタ、AGENTS.md / CLAUDE.md 管理ブロック、caller workflow を生成）
+# 運用自動化マニフェスト（.baynex/ops-automation.json）を同時に作る場合は --stack を指定
 node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs init \
   --target . \
   --project-name "Your Project" \
   --project-id "<baynex-project-id>" \
   --document-id "<baynex-document-id>" \
   --repository-id "<repository-id>" \
+  --stack cloudflare-d1 \
   --kit-repo "koikenosalmon/baynex-agent-skills" \
   --kit-ref main
 
-# 最新版への再同期（AGENTS.md / CLAUDE.md のプロジェクト固有記述やカスタム設定は保持）
+# 既存プロジェクトへ運用自動化マニフェストのみを追加（cloudflare-d1 | firebase-firestore | sql-backend）
+node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs ops-init \
+  --target . \
+  --stack cloudflare-d1
+
+# 最新版への再同期（AGENTS.md / CLAUDE.md のプロジェクト固有記述・.baynex/ops-automation.json・カスタム設定は保持）
 node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs sync --target .
 
-# ハーネス整合と最小品質ゲートの確認
+# ハーネス整合・最小品質ゲート・運用安全性チェックの確認
 node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs check --target .
 node .baynex/harness/scripts/quality-gate.mjs
+node .baynex/harness/scripts/ops-check.mjs --base origin/main
 ```
 
 ### Decisions PR 差分レビュー（Reusable Workflow）

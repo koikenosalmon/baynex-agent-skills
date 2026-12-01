@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "stack": "firebase-firestore",
+  "service": "example-firebase-app",
+  "migrations": {
+    "status": "enabled",
+    "tool": "firestore-rules-and-compat",
+    "directories": [
+      "migrations"
+    ],
+    "legacyBaselineUntil": null,
+    "dryRunCommand": "npm run test:firestore-rules",
+    "applyWorkflow": ".github/workflows/firestore-deploy.yml",
+    "rollbackStrategy": "backward-compatible-readers + rules-version-revert"
+  },
+  "seeding": {
+    "status": "enabled",
+    "syntheticOnly": true,
+    "directories": [
+      "seeds"
+    ],
+    "seedCommand": "npm run emulator:seed",
+    "resetCommand": "npm run emulator:reset"
+  },
+  "observability": {
+    "status": "partial",
+    "structuredLogging": true,
+    "healthEndpoint": "/healthz",
+    "errorAlertChannel": "slack",
+    "costAlertConfigured": true,
+    "runbookPath": "docs/runbooks/incident.md"
+  },
+  "security": {
+    "status": "enabled",
+    "rateLimiting": true,
+    "authSpikeAlert": false,
+    "auditLogEnabled": true,
+    "dependencyAuditWorkflow": ".github/workflows/ops-health-check.yml"
+  },
+  "release": {
+    "status": "partial",
+    "previewEnabled": true,
+    "postDeployHealthCheck": true,
+    "shaReadbackVerified": false,
+    "rollbackProcedureDoc": "docs/runbooks/incident.md"
+  }
+}

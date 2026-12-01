@@ -6,8 +6,9 @@ import { chmod, lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runQualityGate } from './quality-gate.mjs';
+import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 
-export const HARNESS_VERSION = '1.0.0';
+export const HARNESS_VERSION = '1.1.0';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
@@ -73,8 +74,9 @@ export function renderAgentsManagedBlock({ kitRepo, kitRef }) {
     '- **基本スタンス（進捗優先・判断AIフィードバック駆動）**: 構文/ビルド破壊・NUL バイト・秘密情報漏洩・本番保護・基本契約（認可・MCP 専用境界）のみ厳守する。細かな設計・行数・命名・リファクタは判断AI（Decisions API / `review-lint`）の指摘を受けて直す。',
     '- **共通ルール正本**: [COMMON_HARNESS.md](.baynex/harness/COMMON_HARNESS.md)',
     '- **緩いコード基準**: [CODE_STANDARDS_COMMON.md](.baynex/harness/CODE_STANDARDS_COMMON.md)',
+    '- **運用自動化青写真・標準契約**: [OPS_AUTOMATION_BLUEPRINT.md](.baynex/harness/OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](.baynex/harness/OPERATIONS_STANDARD.md)',
     '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・波及確認・PR 配送）',
-    '- **最小品質ゲート**: `node .baynex/harness/scripts/quality-gate.mjs`（構文・NUL・秘密情報のみ機械チェック）',
+    '- **最小品質・運用安全ゲート**: `node .baynex/harness/scripts/quality-gate.mjs` / `node .baynex/harness/scripts/ops-check.mjs`（構文・NUL・秘密情報・無注釈破壊的 DDL・全開放ルールのみ機械ブロック）',
     '- **ステアリング原則（詳細: [principles.md](.baynex/harness/skills/baynex-dev/references/principles.md)）**: Subtract Before You Add / Foundational Thinking / Boundary Discipline / Fix Root Causes / Prove It Works / Test Behavior, Not Implementation / Sequence Verifiable Units / Guard the Context Window / Never Block on the Human / Encode Lessons in Structure',
     MARKER_END,
   ].join('\n');
@@ -180,9 +182,23 @@ async function collectSourceHarnessFiles(sourceRoot) {
   const entries = [
     { src: 'COMMON_HARNESS.md', dest: 'COMMON_HARNESS.md', mode: 0o644 },
     { src: 'CODE_STANDARDS_COMMON.md', dest: 'CODE_STANDARDS_COMMON.md', mode: 0o644 },
+    { src: 'OPS_AUTOMATION_BLUEPRINT.md', dest: 'OPS_AUTOMATION_BLUEPRINT.md', mode: 0o644 },
+    { src: 'OPERATIONS_STANDARD.md', dest: 'OPERATIONS_STANDARD.md', mode: 0o644 },
     { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
+    { src: 'scripts/ops-check.mjs', dest: 'scripts/ops-check.mjs', mode: 0o755 },
     { src: 'hooks/pre-commit', dest: 'hooks/pre-commit', mode: 0o755 },
   ];
+  const opsTemplateRoot = join(sourceRoot, 'templates/ops');
+  if (await exists(opsTemplateRoot)) {
+    const opsTemplateFiles = await listFilesRecursive(opsTemplateRoot);
+    for (const rel of opsTemplateFiles) {
+      entries.push({
+        src: `templates/ops/${rel}`,
+        dest: `templates/ops/${rel}`,
+        mode: 0o644,
+      });
+    }
+  }
   const skillRoot = join(sourceRoot, 'skills/baynex-dev');
   const skillFiles = await listFilesRecursive(skillRoot);
   for (const rel of skillFiles) {
@@ -193,6 +209,39 @@ async function collectSourceHarnessFiles(sourceRoot) {
     });
   }
   return entries;
+}
+
+const OPS_STACK_TEMPLATES = Object.freeze({
+  'cloudflare-d1': 'templates/ops/ops-automation.cloudflare-d1.json',
+  'firebase-firestore': 'templates/ops/ops-automation.firebase-firestore.json',
+  'sql-backend': 'templates/ops/ops-automation.sql-backend.json',
+});
+
+export async function initOpsManifest({
+  target,
+  sourceRoot = DEFAULT_SOURCE_ROOT,
+  stack = 'cloudflare-d1',
+  serviceName = null,
+  force = false,
+} = {}) {
+  if (!target) throw new Error('target_required');
+  const templateRel = OPS_STACK_TEMPLATES[stack];
+  if (!templateRel) {
+    throw new Error(`unsupported_ops_stack:${stack} (expected ${Object.keys(OPS_STACK_TEMPLATES).join('|')})`);
+  }
+  const repoRoot = resolve(target);
+  const resolvedSource = resolve(sourceRoot);
+  const destPath = join(repoRoot, OPS_MANIFEST_PATH);
+  const existing = await exists(destPath);
+  if (existing && !force) {
+    return { ok: true, status: 'preserved_existing', path: OPS_MANIFEST_PATH, stack };
+  }
+  const raw = JSON.parse(await readFile(join(resolvedSource, templateRel), 'utf8'));
+  if (serviceName && typeof serviceName === 'string' && serviceName.trim()) {
+    raw.service = serviceName.trim();
+  }
+  await writeManagedFile(destPath, Buffer.from(`${JSON.stringify(raw, null, 2)}\n`, 'utf8'), 0o644);
+  return { ok: true, status: existing ? 'replaced' : 'created', path: OPS_MANIFEST_PATH, stack };
 }
 
 async function writeManagedFile(destPath, contentBuffer, mode) {
@@ -264,6 +313,8 @@ export async function syncHarness({
   updateWorkflow = false,
   installHooksFlag = false,
   forceHooks = false,
+  opsStack = null,
+  forceOps = false,
 } = {}) {
   if (!target) throw new Error('target_required');
   const repoRoot = resolve(target);
@@ -386,6 +437,17 @@ export async function syncHarness({
   };
   await writeManagedFile(manifestPath, Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8'), 0o644);
 
+  let opsResult = null;
+  if (opsStack) {
+    opsResult = await initOpsManifest({
+      target: repoRoot,
+      sourceRoot: resolvedSource,
+      stack: opsStack,
+      serviceName: repositoryId || projectName || null,
+      force: forceOps,
+    });
+  }
+
   let hooksResult = null;
   if (installHooksFlag) {
     hooksResult = await installHooks({ target: repoRoot, force: forceHooks });
@@ -399,11 +461,12 @@ export async function syncHarness({
     managedFiles: manifest.files.length,
     targets: effectiveTargets,
     workflowStatus,
+    ops: opsResult,
     hooks: hooksResult,
   };
 }
 
-export async function checkHarness({ target, sourceRoot = null, skipQualityGate = false } = {}) {
+export async function checkHarness({ target, sourceRoot = null, skipQualityGate = false, skipOpsCheck = false } = {}) {
   if (!target) throw new Error('target_required');
   const repoRoot = resolve(target);
   const errors = [];
@@ -499,7 +562,17 @@ export async function checkHarness({ target, sourceRoot = null, skipQualityGate 
     }
   }
 
-  return { ok: errors.length === 0, target: repoRoot, checkedFiles: manifest.files?.length ?? 0, errors, qualityGate };
+  let opsCheck = null;
+  if (!skipOpsCheck) {
+    opsCheck = await runOpsCheck({ target: repoRoot, staged: false });
+    if (skipQualityGate && !opsCheck.ok) {
+      for (const err of opsCheck.errors) {
+        errors.push({ kind: `ops_check:${err.kind}`, file: err.file, detail: err.detail });
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, target: repoRoot, checkedFiles: manifest.files?.length ?? 0, errors, qualityGate, opsCheck };
 }
 
 function parseCli(argv) {
@@ -518,7 +591,7 @@ function parseCli(argv) {
       key = token.slice(2);
       const flagKeys = new Set([
         'cross-owner', 'with-decisions-review', 'no-decisions-review',
-        'update-workflow', 'install-hooks', 'force', 'staged', 'json', 'skip-quality-gate',
+        'update-workflow', 'install-hooks', 'force', 'staged', 'json', 'skip-quality-gate', 'skip-ops-check',
       ]);
       if (flagKeys.has(key)) value = true;
       else if (rest[i + 1] !== undefined) value = rest[++i];
@@ -533,10 +606,12 @@ async function main(argv) {
   if (!argv.length || argv[0] === '--help' || argv[0] === '-h') {
     console.log([
       'Usage:',
-      '  baynex-harness init --target <dir> [--project-name <name>] [--project-id <id>] [--document-id <id>] [--repository-id <id>] [--baynex-url <url>] [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--no-decisions-review] [--targets both|codex|claude] [--install-hooks]',
+      '  baynex-harness init --target <dir> [--project-name <name>] [--project-id <id>] [--document-id <id>] [--repository-id <id>] [--baynex-url <url>] [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--no-decisions-review] [--targets both|codex|claude] [--stack cloudflare-d1|firebase-firestore|sql-backend] [--install-hooks]',
       '  baynex-harness sync --target <dir> [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--update-workflow] [--targets both|codex|claude]',
-      '  baynex-harness check --target <dir> [--source <harness-dir>] [--skip-quality-gate]',
+      '  baynex-harness check --target <dir> [--source <harness-dir>] [--skip-quality-gate] [--skip-ops-check]',
       '  baynex-harness quality-gate --target <dir> [--staged] [--json]',
+      '  baynex-harness ops-init --target <dir> [--stack cloudflare-d1|firebase-firestore|sql-backend] [--service <name>] [--force]',
+      '  baynex-harness ops-check --target <dir> [--staged] [--base <git-ref>] [--json]',
       '  baynex-harness install-hooks --target <dir> [--force]',
     ].join('\n'));
     return;
@@ -567,6 +642,8 @@ async function main(argv) {
       updateWorkflow: Boolean(opts['update-workflow']),
       installHooksFlag: Boolean(opts['install-hooks']),
       forceHooks: Boolean(opts.force),
+      opsStack: opts.stack || null,
+      forceOps: Boolean(opts.force),
     });
     console.log(JSON.stringify(result, null, 2));
     return;
@@ -576,6 +653,7 @@ async function main(argv) {
       target,
       sourceRoot: opts.source || null,
       skipQualityGate: Boolean(opts['skip-quality-gate']),
+      skipOpsCheck: Boolean(opts['skip-ops-check']),
     });
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
@@ -583,6 +661,27 @@ async function main(argv) {
   }
   if (command === 'quality-gate') {
     const result = await runQualityGate({ target, staged: Boolean(opts.staged) });
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === 'ops-init') {
+    const result = await initOpsManifest({
+      target,
+      sourceRoot: opts.source || DEFAULT_SOURCE_ROOT,
+      stack: opts.stack || 'cloudflare-d1',
+      serviceName: opts.service || opts['project-name'] || null,
+      force: Boolean(opts.force),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (command === 'ops-check') {
+    const result = await runOpsCheck({
+      target,
+      staged: Boolean(opts.staged),
+      base: opts.base || null,
+    });
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
     return;

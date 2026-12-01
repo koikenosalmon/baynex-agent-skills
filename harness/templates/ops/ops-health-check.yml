@@ -1,0 +1,72 @@
+name: Ops Automation Gate & Health Probe
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    # Twice-daily lightweight health probe & dependency audit (UTC)
+    - cron: '15 0,12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ops-automation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ops-gate:
+    name: Minimal quality & ops safety gate
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run minimal hard-boundary quality gate
+        run: node .baynex/harness/scripts/quality-gate.mjs
+      - name: Run PR operational safety check (migrations, rules, manifest)
+        if: github.event_name == 'pull_request'
+        run: node .baynex/harness/scripts/ops-check.mjs --base "origin/${{ github.base_ref }}"
+      - name: Run repository operational check
+        if: github.event_name != 'pull_request'
+        run: node .baynex/harness/scripts/ops-check.mjs
+
+  scheduled-health-and-audit:
+    name: Synthetic health probe & dependency audit
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Probe configured health endpoint (optional)
+        if: vars.OPS_HEALTHCHECK_URL != ''
+        env:
+          OPS_HEALTHCHECK_URL: ${{ vars.OPS_HEALTHCHECK_URL }}
+        run: |
+          status=$(curl -sS -o /tmp/health.out -w '%{http_code}' --max-time 10 "$OPS_HEALTHCHECK_URL")
+          echo "health_status=$status"
+          test "$status" -ge 200 -a "$status" -lt 300
+      - name: Advisory npm high-severity audit (non-blocking by default)
+        if: hashFiles('package-lock.json') != ''
+        run: npm audit --omit=dev --audit-level=high || echo "::warning::High-severity dependency advisories detected; triage in next maintenance PR."
+      - name: Notify Slack on probe failure (optional)
+        if: failure()
+        env:
+          SLACK_WEBHOOK: ${{ secrets.OPS_ALERT_SLACK_WEBHOOK }}
+        run: |
+          if [ -z "$SLACK_WEBHOOK" ]; then
+            echo "OPS_ALERT_SLACK_WEBHOOK not configured; skipping Slack notification."
+            exit 0
+          fi
+          curl -sS -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"[OPS ALERT] Health probe failed for ${GITHUB_REPOSITORY} (run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})\"}" \
+            "$SLACK_WEBHOOK"
