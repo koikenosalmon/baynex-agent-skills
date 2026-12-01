@@ -19,7 +19,13 @@ import {
   scanSeedContent,
   validateOpsManifest,
 } from '../harness/scripts/ops-check.mjs';
-import { runQualityGate } from '../harness/scripts/quality-gate.mjs';
+import {
+  isFirebaseClientConfig,
+  matchPathPattern,
+  runQualityGate,
+  scanNpmrcContent,
+  scanSecretsInText,
+} from '../harness/scripts/quality-gate.mjs';
 import {
   createOpsLogger,
   hashActorId,
@@ -39,8 +45,8 @@ function initGitRepo(dir, branch = 'main') {
   return git;
 }
 
-test('harness version is 1.1.0 and operations review layer and conventions are configured', async () => {
-  assert.equal(HARNESS_VERSION, '1.1.0');
+test('harness version is 1.1.1 and operations review layer, conventions, and ops-health-check template are configured', async () => {
+  assert.equal(HARNESS_VERSION, '1.1.1');
   const reviewLayersSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/review-layers.mjs'), 'utf8');
   assert.match(reviewLayersSrc, /\['operations',\s*\['migrations',\s*'seeds',\s*'ops',\s*'monitoring',\s*'security'\]/);
 
@@ -49,6 +55,186 @@ test('harness version is 1.1.0 and operations review layer and conventions are c
   );
   assert.ok(reviewLintTpl.prContextPaths.includes('.baynex/ops-automation.json'));
   assert.ok(Array.isArray(reviewLintTpl.conventions) && reviewLintTpl.conventions.length >= 5);
+
+  const opsHealthWf = await readFile(join(REPO_ROOT, 'harness/templates/ops/ops-health-check.yml'), 'utf8');
+  assert.doesNotMatch(opsHealthWf, /^\s*if:.*\bsecrets\./m);
+  assert.match(opsHealthWf, /quality-gate\.mjs --base "origin\/\$\{\{ github\.base_ref \}\}"/);
+});
+
+test('quality-gate v1.1.1 eliminates non-secret false positives while still blocking real credentials', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'qgate-v111-fp-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const target = join(base, 'flutter-firebase-app');
+  await mkdir(join(target, 'android/app'), { recursive: true });
+  await mkdir(join(target, 'ios/Runner'), { recursive: true });
+  await mkdir(join(target, 'old_native/lib'), { recursive: true });
+  await mkdir(join(target, 'lib/l10n'), { recursive: true });
+  await mkdir(join(target, 'test'), { recursive: true });
+  await mkdir(join(target, 'src'), { recursive: true });
+
+  // 1. .npmrc with ${ENV_VAR} reference only -> allowed.
+  await writeFile(
+    join(target, '.npmrc'),
+    'registry=https://registry.npmjs.org/\n//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n',
+  );
+
+  // 2. Firebase public client configs with AIza... public keys -> allowed.
+  const firebasePublicKey = ['AIza', 'SyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q'].join('');
+  await writeFile(
+    join(target, 'android/app/google-services.json'),
+    JSON.stringify({
+      project_info: { project_id: 'demo-app' },
+      client: [{ api_key: [{ current_key: firebasePublicKey }] }],
+    }, null, 2),
+  );
+  await writeFile(
+    join(target, 'ios/Runner/GoogleService-Info.plist'),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<plist><dict><key>API_KEY</key><string>${firebasePublicKey}</string></dict></plist>\n`,
+  );
+  await writeFile(
+    join(target, 'old_native/lib/firebase_options_dev.dart'),
+    `const devOptions = FirebaseOptions(\n  apiKey: '${firebasePublicKey}',\n  appId: '1:123456:ios:abcdef',\n  messagingSenderId: '123456',\n  projectId: 'demo-app',\n);\n`,
+  );
+
+  // 3. UI string constants, l10n keys, test fixtures, truncated PEM header check, and README examples -> allowed.
+  await writeFile(
+    join(target, 'lib/l10n/messages.dart'),
+    [
+      "const wrongPassword = 'パスワードが正しくありません';",
+      "const authLoginForgotPassword = 'ForgotPasswordScreenRoute';",
+      "const invalidPasswordMessage = 'invalid_password_message_key';",
+    ].join('\n') + '\n',
+  );
+  await writeFile(
+    join(target, 'test/auth_test.dart'),
+    [
+      "const apiKey = 'unit-test-api-key';",
+      "const emuKey = 'local-emulator-key';",
+      "const password = 'wrong-password';",
+      "const clientSecret = 'FixtureSecret';",
+      "const arbitraryTestCred = 'aB9xQ7mN2pL4kR8vT1wZ';",
+    ].join('\n') + '\n',
+  );
+  await writeFile(
+    join(target, 'src/pem-check.mjs'),
+    "export const isPem = (pem) => typeof pem === 'string' && pem.startsWith('-----BEGIN PRIVATE KEY-----');\n",
+  );
+  await writeFile(
+    join(target, 'README.md'),
+    `# Demo\n\nExample Firebase key: \`${firebasePublicKey}\`\n\`api_key = "example-not-real-1234"\`\n`,
+  );
+
+  const clean = await runQualityGate({ target });
+  assert.equal(clean.ok, true, JSON.stringify(clean.failures));
+
+  // Verify unit helpers directly: .npmrc with real token MUST be blocked.
+  assert.equal(isFirebaseClientConfig('android/app/google-services.json', '{}'), true);
+  assert.equal(scanNpmrcContent('.npmrc', '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n').failures.length, 0);
+  const badNpmrc = scanNpmrcContent('.npmrc', '//registry.npmjs.org/:_authToken=npm_RealTokenValue987654321\n');
+  assert.equal(badNpmrc.failures.length, 1);
+  assert.equal(badNpmrc.failures[0].kind, 'secret_file');
+  assert.equal(badNpmrc.failures[0].detail, 'npmrc_hardcoded_auth_credential');
+  assert.equal(scanNpmrcContent('.npmrc', '_auth=dXNlcjpwYXNzd29yZA==\n').failures.length, 1);
+
+  // Real secrets MUST still be hard-blocked everywhere.
+  const fakeOpenAi = ['sk', 'proj', 'ABCDEF1234567890abcdef123456'].join('-');
+  const realPem = [
+    '-----BEGIN PRIVATE KEY-----',
+    'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7testkeybody==',
+    '-----END PRIVATE KEY-----',
+  ].join('\n');
+  const firebaseWithLeak = scanSecretsInText(
+    'old_native/lib/firebase_options_dev.dart',
+    `const apiKey = '${firebasePublicKey}';\nconst leaked = '${fakeOpenAi}';\n`,
+  );
+  assert.ok(firebaseWithLeak.failures.some((f) => f.detail === 'openai_api_key'));
+  assert.equal(firebaseWithLeak.failures.some((f) => f.detail === 'google_api_key'), false);
+
+  const prodAssign = scanSecretsInText('src/prod-client.ts', 'const clientSecret = "9f8e7d6c5b4a3210fedcba9876";\n');
+  assert.ok(prodAssign.failures.some((f) => f.kind === 'secret_assignment'));
+
+  const pemLeak = scanSecretsInText('src/key.ts', `const key = \`\n${realPem}\n\`;\n`);
+  assert.ok(pemLeak.failures.some((f) => f.detail === 'private_key_block'));
+});
+
+test('quality-gate v1.1.1 supports --base PR diff mode and .baynex/ops-automation.json allowlist', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'qgate-v111-base-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const target = join(base, 'existing-repo');
+  await mkdir(join(target, '.baynex'), { recursive: true });
+  await mkdir(join(target, 'legacy_archive'), { recursive: true });
+  await mkdir(join(target, 'src'), { recursive: true });
+
+  const git = initGitRepo(target, 'main');
+  const legacySecret = '9f8e7d6c5b4a3210fedcba9876';
+  const fakeGoogleKey = ['AIza', 'SyZ9Y8X7W6V5U4T3S2R1Q0P9O8N7M6L5K4J'].join('');
+
+  // Pre-existing legacy violation committed on main.
+  await writeFile(join(target, 'legacy_archive/old.ts'), `export const clientSecret = "${legacySecret}";\n`);
+  await writeFile(join(target, 'src/public-map.json'), JSON.stringify({ mapsKey: fakeGoogleKey }) + '\n');
+  await writeFile(join(target, 'src/ok.mjs'), 'export const ok = true;\n');
+  git('add', '.');
+  git('commit', '-qm', 'initial main with legacy files');
+
+  // Full repo scan fails before allowlist.
+  const fullBefore = await runQualityGate({ target });
+  assert.equal(fullBefore.ok, false);
+  assert.ok(fullBefore.failures.some((f) => f.file === 'legacy_archive/old.ts'));
+  assert.ok(fullBefore.failures.some((f) => f.file === 'src/public-map.json'));
+
+  // Clean PR branch passes --base main without being blocked by legacy files.
+  git('checkout', '-b', 'ai/clean-feature');
+  await writeFile(join(target, 'src/feature.mjs'), 'export const feature = 1;\n');
+  git('add', 'src/feature.mjs');
+  git('commit', '-qm', 'add clean feature');
+
+  const diffClean = await runQualityGate({ target, base: 'main' });
+  assert.equal(diffClean.ok, true, JSON.stringify(diffClean.failures));
+  assert.equal(diffClean.mode, 'diff:main');
+  assert.equal(diffClean.checkedFiles, 1);
+
+  const cliBaseOut = execFileSync(
+    process.execPath,
+    [HARNESS_CLI, 'quality-gate', '--target', target, '--base', 'main'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(JSON.parse(cliBaseOut).ok, true);
+
+  // New secret on PR branch IS caught by --base main.
+  await writeFile(join(target, 'src/feature.mjs'), `export const clientSecret = "${legacySecret}";\n`);
+  git('add', 'src/feature.mjs');
+  git('commit', '-qm', 'leak on pr branch');
+  const diffDirty = await runQualityGate({ target, base: 'main' });
+  assert.equal(diffDirty.ok, false);
+  assert.ok(diffDirty.failures.some((f) => f.file === 'src/feature.mjs' && f.kind === 'secret_assignment'));
+
+  // Remove PR leak and configure allowlist in .baynex/ops-automation.json -> full repo scan passes.
+  await writeFile(join(target, 'src/feature.mjs'), 'export const feature = 2;\n');
+  const manifestWithAllowlist = {
+    schemaVersion: 1,
+    stack: 'cloudflare-d1',
+    service: 'existing-repo',
+    migrations: { status: 'not_applicable' },
+    seeding: { status: 'not_applicable' },
+    observability: { status: 'enabled', structuredLogging: true },
+    security: { status: 'enabled', rateLimiting: true },
+    release: { status: 'enabled' },
+    qualityGate: {
+      ignorePaths: ['legacy_archive/**'],
+      ignoreRules: [{ path: 'src/public-map.json', rules: ['google_api_key'] }],
+    },
+  };
+  assert.equal(validateOpsManifest(manifestWithAllowlist).ok, true);
+  assert.equal(validateOpsManifest({ ...manifestWithAllowlist, qualityGate: { ignorePaths: [123] } }).ok, false);
+  assert.equal(validateOpsManifest({ ...manifestWithAllowlist, qualityGate: { ignoreRules: [{ path: 'a.json' }] } }).ok, false);
+  await writeFile(join(target, OPS_MANIFEST_PATH), `${JSON.stringify(manifestWithAllowlist, null, 2)}\n`);
+
+  const fullAfter = await runQualityGate({ target });
+  assert.equal(fullAfter.ok, true, JSON.stringify(fullAfter.failures));
+
+  assert.equal(matchPathPattern('legacy_archive/sub/old.ts', 'legacy_archive/**'), true);
+  assert.equal(matchPathPattern('src/old.ts', 'legacy_archive/**'), false);
+  assert.equal(matchPathPattern('old_native/a/b.dart', 'old_native/'), true);
 });
 
 test('ops-check blocks unannotated destructive DDL, allows annotated or down migrations, and warns without blocking on expand-contract advisories', () => {

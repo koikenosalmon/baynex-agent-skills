@@ -85,6 +85,14 @@ test('common harness validator passes on valid layout and rejects drift, workflo
   await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /missing operations review layer/);
   await writeFile(layersPath, origLayers);
 
+  const opsHealthPath = join(base, 'harness/templates/ops/ops-health-check.yml');
+  const origOpsHealth = await readFile(opsHealthPath, 'utf8');
+  await writeFile(opsHealthPath, origOpsHealth.replace('if: failure()', "if: failure() && secrets.OPS_ALERT_SLACK_WEBHOOK != ''"));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /secrets context in step if/);
+  await writeFile(opsHealthPath, origOpsHealth.replace('quality-gate.mjs --base "origin/${{ github.base_ref }}"', 'quality-gate.mjs'));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /quality-gate\.mjs --base/);
+  await writeFile(opsHealthPath, origOpsHealth);
+
   // 4. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
   const leakPath = join(base, 'harness/leak-test.md');
   for (const [label, text, pattern] of [

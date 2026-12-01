@@ -171,9 +171,16 @@
     "postDeployHealthCheck": true,
     "shaReadbackVerified": true,
     "rollbackProcedureDoc": "docs/runbooks/incident.md"
+  },
+  "qualityGate": {
+    "ignorePaths": ["legacy_archive/**"],
+    "ignoreRules": [
+      { "path": "docs/**", "rules": ["google_api_key", "secret_assignment"] }
+    ]
   }
 }
 ```
 
 - 各領域の `status` は `"enabled"` | `"partial"` | `"planned"` | `"not_applicable"` を許可します。
 - `"planned"` や `"partial"` はハードエラーにせず、進捗可視化とアドバイザリに用います。
+- `qualityGate`（任意）で `quality-gate.mjs` のプロジェクト固有 allowlist（`ignorePaths`: パス/glob 配列、`ignoreRules`: ルール名または `{ path, rule | rules }` 配列）を宣言できます。コメント不可の JSON やレガシー資産に対する安全な例外制御に使用します。PR CI では `quality-gate.mjs --base origin/main` により変更差分のみ検査します。
