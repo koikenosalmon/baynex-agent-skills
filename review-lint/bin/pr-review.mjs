@@ -1,0 +1,212 @@
+import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+
+const invokedAsCli = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+let reviewModules;
+try {
+  const modules = await Promise.all([
+    import('../lib/pr-review-evidence.mjs'), import('../lib/config.mjs'), import('../lib/decisions.mjs'),
+    import('../lib/gemini-pr-fixture.mjs'), import('../lib/gemini-pr-review.mjs'), import('../lib/gemini-pr-live.mjs'),
+    import('../lib/git.mjs'), import('../lib/prompt.mjs'), import('../lib/pr-context.mjs'),
+    import('../lib/pr-context-request.mjs'), import('../lib/pr-review-budget.mjs'), import('../lib/review-layers.mjs'),
+    import('../lib/rules.mjs'), import('../lib/safety.mjs'), import('../lib/util.mjs'), import('../lib/parser.mjs'),
+  ]);
+  const [{ reviewErrorRecord, reviewLogRecord }] = modules;
+  if (typeof reviewErrorRecord !== 'function' || typeof reviewLogRecord !== 'function') throw new TypeError('Missing review formatter');
+  reviewModules = modules;
+} catch (error) {
+  if (!invokedAsCli) throw error;
+  // The regular formatter may itself be unavailable during startup.
+  console.error(JSON.stringify({ status: 'incomplete', reason: 'review_startup_failed', exitCode: 2 }));
+  process.exitCode = 2;
+}
+
+const regular = mode => ['000000', '100644', '100755'].includes(mode);
+
+export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null }) {
+  const [
+    { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy },
+    { createTransport, validateResponse }, , { reviewGeminiPlan }, , { git }, { stablePrefix },
+    { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
+    { MAX_REQUEST_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
+    { generatedPath, matches, secretPath, sensitiveText }, { LintError }, { sourceExtension },
+  ] = reviewModules;
+  if (![base, head].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
+    throw new LintError('invalid_revision', 'Expected immutable base and head commits');
+  }
+  const requested = validateContextPaths(contextPaths);
+  const { policy, docs, docsMissing } = await loadPolicy(repo);
+  if (docsMissing.some(doc => policy.architectureDocs.includes(doc.file))) {
+    throw new LintError('missing_policy', 'A configured policy document is unavailable');
+  }
+  const range = `${base}...${head}`;
+  const flags = ['--no-ext-diff', '--no-textconv', '--no-renames'];
+  const raw = git(repo, ['diff', ...flags, '--raw', '-z', range, '--']).split('\0');
+  const evidence = [];
+  const expandedEvidence = [];
+  const questions = [];
+  const locations = new Map();
+  const skipped = { excluded: 0, nonRegular: 0, noRules: 0 };
+  let diffBytes = 0;
+  for (let i = 0; i < raw.length - 1; i += 2) {
+    const file = raw[i + 1];
+    if (!sourceExtension.test(file) || secretPath(file) || generatedPath(file)
+        || !matches(file, policy.include) || matches(file, policy.exclude)) {
+      skipped.excluded++;
+      continue;
+    }
+    const [before, after] = raw[i].slice(1).split(' ');
+    if (!regular(before) || !regular(after)) {
+      skipped.nonRegular++;
+      continue;
+    }
+    const patch = git(repo, ['--literal-pathspecs', 'diff', ...flags, '--no-color', '--unified=3', range, '--', file]);
+    if (sensitiveText(patch) || sensitiveText(file) || patch.includes('\uFFFD') || !/^@@ /m.test(patch)) {
+      throw new LintError('unreviewable_patch', 'A changed source patch cannot be sent safely or has no text hunks');
+    }
+    diffBytes += Buffer.byteLength(patch);
+    if (diffBytes > MAX_REQUEST_BYTES) throw new LintError('diff_budget', 'Patch exceeds the total source-diff budget');
+    const id = 'file_' + (evidence.length + 1);
+    const rules = candidatesFor({ id, file, text: patch }, policy);
+    if (!rules.length) {
+      skipped.noRules++;
+      continue;
+    }
+    const layers = reviewLayers(file, policy);
+    const item = { id, file, layers, patch, contextLines: 3 };
+    evidence.push(item);
+    // Add only real lines from the same immutable diff. A protected line
+    // outside the mandatory hunk must never leak through optional context.
+    const expanded = git(repo, ['--literal-pathspecs', 'diff', ...flags, '--no-color', '--unified=12', range, '--', file]);
+    const wider = expanded !== patch && Buffer.byteLength(expanded) <= Buffer.byteLength(patch) + 4096 &&
+      !sensitiveText(expanded) && !expanded.includes('\uFFFD') ? { ...item, patch: expanded, contextLines: 12 } : item;
+    expandedEvidence.push({ ...wider, hunkVersions: smallHunkVersions(wider.patch) });
+    for (const rule of rules) {
+      const name = id + '_' + rule.rule.replaceAll('-', '_');
+      questions.push({ type: 'choice', name, instructions: `Evaluate change ${id} under ${rule.rule}.`,
+        choices: ['compliant', 'violation', 'insufficient_context'].map(value => ({
+          value, description: RULES[rule.rule][value] || 'Relevant evidence is missing or conflicts, preventing a reliable decision on this rule.',
+        })) });
+      locations.set(name, { file, rule: rule.rule });
+    }
+  }
+  const context = prContext(repo, head, policy, expandedEvidence, requested);
+  if (!questions.length) return { status: 'no_eligible_changes', reason: 'no_eligible_changes', prNumber, base, head,
+    provider: gemini ? 'gemini-decisions' : 'openai-decisions', evaluation: 'none', publishable: false, mode: 'observe', skipped,
+    files: 0, requests: 0, checked: [], results: [], exitCode: 2 };
+  if (questions.length > 400) throw new LintError('question_limit', 'Patch exceeds the Decisions question limit');
+  const prefix = stablePrefix(policy, docs, 'baynex-pr-review');
+  // Every question uses the same diff-reading rules; keep them in trusted input once per request.
+  prefix.input[0].content.push({ type: 'input_text', text: 'Consider the actual layer responsibilities. Judge the resulting code: minus lines are removed, plus lines take effect. For each file compare each hunkVersions.base with hunkVersions.head when supplied. The head is the code under review. Follow referencedContracts for visible imports; evaluate observable effects on callers and persisted data. Judge visible direct effects even when unrelated callers are absent. A rule about an absent extension or interface does not require inventing one. Other lines and supplied contracts are supporting evidence. Use insufficient_context when the relevant contract is missing.' });
+  const ruleTitles = Object.fromEntries(policy.rules.map(id => [id, RULES[id].title]));
+  prefix.input[0].content.push({ type: 'input_text', text: 'Rule titles by identifier: ' + JSON.stringify(ruleTitles) });
+  const makeBody = (evidence, questions, context) => ({ model: policy.model, input: [...prefix.input, { role: 'user', content: [
+    { type: 'input_text', text: JSON.stringify({ evidence: evidence.map(item => ({ ...item, referencedContracts: referencedContracts(item, context.selected) })), supportingContracts: context.selected, unavailableContext: [...docsMissing, ...context.missing] }) }] }], questions,
+    prompt_cache_key: prefix.key, prompt_cache_options: { mode: 'explicit', ttl: '30m' } });
+  if (diagnose && !gemini) prefix.input[0].content.push({ type: 'input_text', text: evidenceDiagnosticInstruction });
+  const reviewQuestions = diagnose && !gemini ? evidenceQuestions(questions) : questions;
+  const requests = planReviewRequests({ policy, evidence, expandedEvidence, questions: reviewQuestions, context, requested, makeBody });
+  if (gemini) return reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped });
+  const send = transport === undefined ? createTransport() : transport;
+  const answers = [];
+  // Every planned file must receive all validated answers before reporting the
+  // result. An invalid or missing batch propagates to the CLI's incomplete exit.
+  for (const [index, { body }] of requests.entries()) {
+    for (const [name, answer] of validateResponse(await send(body), body.questions, policy.model).answers) {
+      answers.push({ ...locations.get(name), request: index + 1, answer });
+    }
+  }
+  const requestEvidence = reviewRequestEvidence(requests, docs);
+  if (diagnose) return { status: 'evidence_diagnostic', provider: 'openai-decisions', evaluation: transport ? 'fixture' : 'provider',
+    requestEvidence, unavailableArchitectureDocuments: docsMissing,
+    diagnoses: answers.map(({ answer, ...location }) => ({ ...location,
+      neededEvidence: answer.confidence >= policy.confidenceThreshold ? answer.status : 'cannot_identify',
+      providerChoice: answer.status, confidence: answer.confidence ?? null })), exitCode: 0 };
+  const results = [];
+  const uncertainty = [];
+  for (const { file, rule, request, answer } of answers) {
+    const status = answer.confidence >= policy.confidenceThreshold ? answer.status : 'insufficient_context';
+    if (status === 'insufficient_context') {
+      const reason = answer.reason || (answer.status === 'insufficient_context' ? 'missing_context' : 'below_confidence_threshold');
+      uncertainty.push({ file, rule, request, reason, providerChoice: answer.status, confidence: answer.confidence ?? null });
+    }
+    if (status !== 'compliant') results.push({ file, rule, status });
+  }
+  const ruleGuide = Object.fromEntries([...new Set(results.map(result => result.rule))].map(id => {
+    const { title, direction } = RULES[id];
+    return [id, { title, direction }];
+  }));
+  const incomplete = results.some(item => item.status !== 'violation');
+  const missing = [...new Map(requests.flatMap(request => request.missing).map(item => [JSON.stringify(item), item])).values()];
+  return { prNumber, base, head, provider: 'openai-decisions', evaluation: transport ? 'fixture' : 'provider',
+    publishable: !transport && !incomplete, reason: incomplete ? 'insufficient_context' : null,
+    status: incomplete ? 'incomplete' : results.length ? 'findings' : 'passed',
+    files: evidence.length, coverage: requests.flatMap(({ items }) => items.map(({ file, layers, contextLines }) => ({ file, layers, contextLines }))),
+    requests: requests.length, requestEvidence, supportingContracts: [...new Set(requests.flatMap(({ selected }) => selected.map(item => item.file)))],
+    unavailableContext: [...docsMissing, ...missing], ruleGuide, results, uncertainty, exitCode: incomplete ? 2 : results.length ? 1 : 0 };
+}
+
+// This is the scheduled/manual CLI boundary. Selecting Gemini requires a
+// trusted host composition with exact-input grants and durable storage.
+export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || process.cwd(), diagnose = false, gemini, transport } = {}) {
+  const [, , , { loadPrFixture }, , { loadPrLive }, , , , , , , , , { LintError }] = reviewModules;
+  const provider = env.DECISIONS_REVIEW_PROVIDER ?? 'openai';
+  if (provider === 'gemini') gemini ??= (await loadPrFixture(env, repo)) ?? (await loadPrLive(env, repo));
+  if (provider === 'gemini' && !gemini)
+    throw new LintError('gemini_review_unconfigured', 'Gemini review authorization is unavailable');
+  if (!['openai', 'gemini'].includes(provider))
+    throw new LintError('unconfigured_provider', 'Review provider is unavailable');
+  const rawContext = env.PR_CONTEXT_FILE ? readFileSync(env.PR_CONTEXT_FILE, 'utf8') : (env.PR_CONTEXT_PATHS || '[]');
+  const review = await reviewPullRequest({
+    repo,
+    base: env.BASE_SHA,
+    head: env.HEAD_SHA,
+    prNumber: /^[1-9][0-9]*$/.test(env.PR_NUMBER ?? '') ? Number(env.PR_NUMBER) : null,
+    contextPaths: JSON.parse(rawContext),
+    diagnose,
+    gemini: provider === 'gemini' ? gemini : undefined,
+    transport
+  });
+  return {
+    ...review,
+    providerSelection: env.DECISIONS_REVIEW_PROVIDER ? 'explicit' : 'default',
+    reason: review.reason ?? (review.evaluation === 'fixture' ? 'fixture_observation' : review.status)
+  };
+}
+
+if (invokedAsCli && reviewModules) {
+  const [{ reviewErrorRecord, reviewLogRecord }] = reviewModules;
+  const explicitProvider = process.env.DECISIONS_REVIEW_PROVIDER;
+  try {
+    const result = await reviewFromEnvironment(process.env, { diagnose: process.argv.includes('--diagnose-evidence') });
+    if (explicitProvider === 'gemini' || result.provider === 'gemini-decisions') {
+      console.log(JSON.stringify(result));
+      process.exitCode = result.publishable === false ? 2 : result.exitCode;
+    } else {
+      console.log(JSON.stringify(reviewLogRecord(result)));
+      process.exitCode = result.exitCode;
+    }
+  } catch (error) {
+    if (explicitProvider && explicitProvider !== 'openai') {
+      const env = process.env;
+      const identity = (sha) => (/^[a-f0-9]{40}$/.test(sha ?? '') ? sha : null);
+      const record = {
+        status: 'incomplete',
+        providerSelection: 'explicit',
+        reason: error.code ?? 'review_error',
+        evaluation: 'none',
+        publishable: false,
+        prNumber: /^[1-9][0-9]*$/.test(env.PR_NUMBER ?? '') ? Number(env.PR_NUMBER) : null,
+        base: identity(env.BASE_SHA),
+        head: identity(env.HEAD_SHA),
+        provider: explicitProvider === 'gemini' ? 'gemini-decisions' : 'unconfigured',
+        checked: []
+      };
+      console.log(JSON.stringify(record));
+      console.error(JSON.stringify({ status: record.status, reason: record.reason }));
+    } else {
+      console.error(JSON.stringify(reviewErrorRecord(error)));
+    }
+    process.exitCode = 2;
+  }
+}

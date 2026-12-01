@@ -1,0 +1,79 @@
+# Baynex Common Harness Kit
+
+複数のプロジェクト（Node/TS・Flutter/Dart・Python・その他言語）へ、最新の共通 AI ハーネス（pstack 適応の 10 原則・6 オンデマンドプレイブック・緩い品質ゲート・Gemini Decisions API PR 差分レビュー）を単一正本からインポート・同期するためのポータブルキットです。
+
+## 設計方針
+
+- **進捗優先・判断AIフィードバック駆動**: 構文破壊・NUL バイト・秘密情報漏洩・本番保護などの最低限のハード境界だけを機械チェックし、設計・行数・命名・リファクタは判断AI（Decisions API / `review-lint`）の指摘ベースで改善します。
+- **単一正本 + 薄いプロジェクト固有設定**: 共通ルールは `.baynex/harness/` へ同期し、各リポジトリの `AGENTS.md` / `CLAUDE.md` はプロジェクト固有設定（`projectId` / `documentId` / `repositoryId` / 固有制約）を保ったまま、`<!-- baynex-harness:begin -->` 〜 `<!-- baynex-harness:end -->` の管理ブロックだけを更新します。再同期時にプロジェクト固有の記述を破壊しません。
+
+## クイックスタート（他プロジェクトへの導入）
+
+Node.js 20 以上（Decisions PR レビューや `review-lint` 実行は Node.js 22 以上）が必要です。
+
+### 1. 初回インポート（`init`）
+
+```sh
+node /path/to/harness/scripts/baynex-harness.mjs init \
+  --target /path/to/your-project \
+  --project-name "Your Project" \
+  --project-id "<baynex-project-id>" \
+  --document-id "<baynex-document-id>" \
+  --repository-id "<repository-id>" \
+  --kit-repo "koikenosalmon/baynex-agent-skills" \
+  --kit-ref main
+```
+
+（再現性を固定したい場合は `--kit-ref` にリリースブランチやコミット SHA を指定できます。）
+
+初回インポートで生成・配置されるもの:
+
+| パス | 役割 | 再同期時の扱い |
+| --- | --- | --- |
+| `.baynex/harness/COMMON_HARNESS.md` | 共通ルール・10 原則・強制手段対応表 | 正本から上書き同期 |
+| `.baynex/harness/CODE_STANDARDS_COMMON.md` | 緩いコード基準 | 正本から上書き同期 |
+| `.baynex/harness/skills/baynex-dev/` | 6 プレイブック・原則・pstack MIT 帰属 | 正本から上書き同期 |
+| `.baynex/harness/scripts/quality-gate.mjs` | 最小ハード境界検査（構文・NUL・秘密情報） | 正本から上書き同期 |
+| `.baynex/harness/hooks/pre-commit` | 任意の軽量 Git hook | 正本から上書き同期 |
+| `.baynex/harness/manifest.json` | 同期メタデータ・SHA-256 ダイジェスト | 正本から更新 |
+| `.agents/skills/baynex-dev/SKILL.md` | Codex / Antigravity 用薄アダプタ | 正本から上書き同期 |
+| `.claude/skills/baynex-dev/SKILL.md` | Claude Code 用薄アダプタ | 正本から上書き同期 |
+| `AGENTS.md` / `CLAUDE.md` | 薄いプロジェクト固有設定 + 管理ブロック | 管理ブロック内のみ更新（固有部は保持） |
+| `.github/workflows/decisions-pr-review.yml` | Decisions PR レビュー呼出 workflow（任意） | 未変更時または `--update-workflow` 時のみ更新 |
+| `.review-lint.json` | 最小レビュー設定（未存在時のみ作成） | 既存ファイルを保持 |
+
+### 2. 最新版への再同期（`sync`）
+
+```sh
+node /path/to/harness/scripts/baynex-harness.mjs sync --target /path/to/your-project
+```
+
+管理ブロック外に追記したプロジェクト固有ルール・ID・デプロイ制約はそのまま保持されます。
+
+### 3. 整合・最小品質ゲート確認（`check` / `quality-gate`）
+
+```sh
+# ハーネス整合（マニフェスト・ダイジェスト・リンク切れ）+ 最小品質ゲートを実行
+node /path/to/harness/scripts/baynex-harness.mjs check --target /path/to/your-project
+
+# 最小品質ゲートだけを実行（対象リポジトリ内で単体実行可能）
+node .baynex/harness/scripts/quality-gate.mjs
+node .baynex/harness/scripts/quality-gate.mjs --staged
+```
+
+### 4. 任意の軽量 Git pre-commit hook の導入
+
+```sh
+node /path/to/harness/scripts/baynex-harness.mjs install-hooks --target /path/to/your-project
+```
+
+`.githooks/pre-commit` を配置し、`git config core.hooksPath .githooks` を設定します（既存のカスタム hook がある場合は `--force` なしでは上書きしません）。Node/TS・Flutter・Python など言語を問わず、ステージ済みの変更に対して最小ハード境界（JS/MJS 構文・NUL バイト・秘密情報パターン）だけを高速チェックします。
+
+## Decisions PR 差分レビュー（GitHub Actions Reusable Workflow）
+
+他プロジェクトから数行の YAML で Gemini Decisions API による PR 差分レビューを呼び出せます。
+
+- 同一オーナーのリポジトリ: [templates/caller-decisions-pr-review.yml](templates/caller-decisions-pr-review.yml)（`secrets: inherit` を使用）
+- 別オーナーのリポジトリ: [templates/caller-decisions-pr-review-cross-owner.yml](templates/caller-decisions-pr-review-cross-owner.yml)（`BAYNEX_GEMINI_API_KEY` を明示渡し）
+
+対象リポジトリの GitHub Actions Secrets に `BAYNEX_GEMINI_API_KEY` を登録すると、定期実行（および `workflow_dispatch` での手動実行）でオープン/直近マージ PR の差分を評価し、`Decisions code diff review` コミットステータスを報告します。

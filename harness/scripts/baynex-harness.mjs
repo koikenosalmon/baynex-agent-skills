@@ -1,0 +1,612 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { chmod, lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runQualityGate } from './quality-gate.mjs';
+
+export const HARNESS_VERSION = '1.0.0';
+export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
+export const MARKER_END = '<!-- baynex-harness:end -->';
+
+const DEFAULT_SOURCE_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const MANAGED_SUBDIR = '.baynex/harness';
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+async function exists(path) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function listFilesRecursive(rootDir, prefix = '') {
+  const dir = prefix ? join(rootDir, prefix) : rootDir;
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) throw new Error(`symlink_not_allowed:${prefix ? `${prefix}/${entry.name}` : entry.name}`);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      files.push(...(await listFilesRecursive(rootDir, rel)));
+    } else if (entry.isFile()) {
+      files.push(rel);
+    }
+  }
+  return files.sort();
+}
+
+function detectSourceCommit(sourceRoot) {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: sourceRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function extractLocalMarkdownLinks(text) {
+  const links = [];
+  for (const match of text.matchAll(/\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    const target = match[1].split('#')[0];
+    if (!target || /^(https?:|mailto:|baynex:)/i.test(target)) continue;
+    links.push(target);
+  }
+  return links;
+}
+
+export function renderAgentsManagedBlock({ kitRepo, kitRef }) {
+  const sourceHint = kitRepo ? `${kitRepo}@${kitRef}` : 'baynex-harness';
+  return [
+    MARKER_BEGIN,
+    `<!-- managed by baynex-harness v${HARNESS_VERSION} (${sourceHint}); do not edit inside markers -->`,
+    '## 共通開発ハーネス（Imported Common Harness）',
+    '',
+    '- **基本スタンス（進捗優先・判断AIフィードバック駆動）**: 構文/ビルド破壊・NUL バイト・秘密情報漏洩・本番保護・基本契約（認可・MCP 専用境界）のみ厳守する。細かな設計・行数・命名・リファクタは判断AI（Decisions API / `review-lint`）の指摘を受けて直す。',
+    '- **共通ルール正本**: [COMMON_HARNESS.md](.baynex/harness/COMMON_HARNESS.md)',
+    '- **緩いコード基準**: [CODE_STANDARDS_COMMON.md](.baynex/harness/CODE_STANDARDS_COMMON.md)',
+    '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・波及確認・PR 配送）',
+    '- **最小品質ゲート**: `node .baynex/harness/scripts/quality-gate.mjs`（構文・NUL・秘密情報のみ機械チェック）',
+    '- **ステアリング原則（詳細: [principles.md](.baynex/harness/skills/baynex-dev/references/principles.md)）**: Subtract Before You Add / Foundational Thinking / Boundary Discipline / Fix Root Causes / Prove It Works / Test Behavior, Not Implementation / Sequence Verifiable Units / Guard the Context Window / Never Block on the Human / Encode Lessons in Structure',
+    MARKER_END,
+  ].join('\n');
+}
+
+export function renderClaudeManagedBlock() {
+  return [
+    MARKER_BEGIN,
+    `<!-- managed by baynex-harness v${HARNESS_VERSION}; do not edit inside markers -->`,
+    '## Claude Code 共通アダプタ',
+    '',
+    '- 全ルール・固有設定の正本は [AGENTS.md](AGENTS.md) と [COMMON_HARNESS.md](.baynex/harness/COMMON_HARNESS.md)。タスク種別に応じて [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md) をオンデマンドで読む。',
+    '- 小〜中規模の調査・実装・修正・テストはメインエージェントが直接実行してよい。大量探索や互いに重複しない並列作業だけサブエージェントへ分離する（`Guard the Context Window`）。',
+    '- リポジトリローカルのスキルは `.claude/skills/` から解決し、相対リンクは本体ディレクトリ基準で解決する。',
+    MARKER_END,
+  ].join('\n');
+}
+
+function renderStarterAgents({ projectName, projectId, documentId, repositoryId, baynexUrl, managedBlock }) {
+  const lines = [
+    `# ${projectName || 'Project'} Agent Rules`,
+    '',
+    'このファイルの上部にはこのプロジェクト固有の設定・ID・制約だけを薄く記述します。下部の `baynex-harness` 管理ブロックは共通ハーネス同期で自動更新されます。',
+    '',
+    '## プロジェクト固有設定',
+    '',
+    `- Baynex URL: ${baynexUrl || '<利用環境のHTTPS origin>'}`,
+    `- projectId / productId: ${projectId || '<実際のプロダクトID>'}`,
+    `- 参照する documentId / specificationId: ${documentId || '<実際の仕様書ID>'}`,
+    `- テスト連携の repositoryId: ${repositoryId || '<このリポジトリ固有のID>'}`,
+    '- ビルド・テスト・デプロイ・ブランチ規約: このプロジェクト固有のコマンドや制約をここへ追記する。',
+    '- 秘密値や資格情報はリポジトリへ保存しない。',
+    '',
+    managedBlock,
+    '',
+  ];
+  return lines.join('\n');
+}
+
+function renderStarterClaude({ projectName, managedBlock }) {
+  return [
+    `# ${projectName || 'Project'} Claude Code アダプタ`,
+    '',
+    managedBlock,
+    '',
+  ].join('\n');
+}
+
+export function spliceManagedBlock(existingText, managedBlock) {
+  const beginMatches = [...existingText.matchAll(new RegExp(MARKER_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))];
+  const endMatches = [...existingText.matchAll(new RegExp(MARKER_END.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))];
+
+  if (beginMatches.length === 0 && endMatches.length === 0) {
+    const trimmed = existingText.endsWith('\n') ? existingText : `${existingText}\n`;
+    return `${trimmed}\n${managedBlock}\n`;
+  }
+  if (beginMatches.length !== 1 || endMatches.length !== 1 || beginMatches[0].index >= endMatches[0].index) {
+    throw new Error('malformed_harness_markers');
+  }
+  const start = beginMatches[0].index;
+  const end = endMatches[0].index + MARKER_END.length;
+  return `${existingText.slice(0, start)}${managedBlock}${existingText.slice(end)}`;
+}
+
+function renderSkillAdapter() {
+  return [
+    '---',
+    'name: baynex-dev',
+    'description: 共通開発ハーネスのタスク（調査・バグ修正・機能実装・リファクタリング・波及確認・PR〜main反映）を、pstack 由来のタスク種別プレイブック・原則・実測証跡ベースで進める。',
+    '---',
+    '',
+    '# 共通開発プレイブック（`baynex-dev`）',
+    '',
+    '[共通のスキル本文](../../../.baynex/harness/skills/baynex-dev/SKILL.md)を読み、その手順に従う。',
+    '本体とプレイブック・参照文書はこのファイルから `../../../.baynex/harness/skills/baynex-dev/` にある。相対リンクはすべて `.baynex/harness/skills/baynex-dev/` 基準で解決する。',
+    '',
+  ].join('\n');
+}
+
+async function renderCallerWorkflow({ sourceRoot, kitRepo, kitRef, baseBranch, crossOwner }) {
+  const templateName = crossOwner
+    ? 'caller-decisions-pr-review-cross-owner.yml'
+    : 'caller-decisions-pr-review.yml';
+  let content = await readFile(join(sourceRoot, 'templates', templateName), 'utf8');
+  if (kitRepo) {
+    content = content
+      .replaceAll('<kit-owner>/baynex-agent-skills', kitRepo)
+      .replace(/(uses:\s*)[^\s/]+\/[^\s/]+(\/\.github\/workflows\/decisions-pr-review\.yml@)/g, `$1${kitRepo}$2`)
+      .replace(/(kit-repository:\s*)[^\s]+/g, `$1${kitRepo}`);
+  }
+  if (kitRef) {
+    content = content
+      .replace(/(decisions-pr-review\.yml@)[^\s]+/g, `$1${kitRef}`)
+      .replace(/(kit-ref:\s*)[^\s]+/g, `$1${kitRef}`);
+  }
+  if (baseBranch) {
+    content = content.replace(/(base-branch:\s*)[^\s]+/g, `$1${baseBranch}`);
+  }
+  return content;
+}
+
+async function collectSourceHarnessFiles(sourceRoot) {
+  const entries = [
+    { src: 'COMMON_HARNESS.md', dest: 'COMMON_HARNESS.md', mode: 0o644 },
+    { src: 'CODE_STANDARDS_COMMON.md', dest: 'CODE_STANDARDS_COMMON.md', mode: 0o644 },
+    { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
+    { src: 'hooks/pre-commit', dest: 'hooks/pre-commit', mode: 0o755 },
+  ];
+  const skillRoot = join(sourceRoot, 'skills/baynex-dev');
+  const skillFiles = await listFilesRecursive(skillRoot);
+  for (const rel of skillFiles) {
+    entries.push({
+      src: `skills/baynex-dev/${rel}`,
+      dest: `skills/baynex-dev/${rel}`,
+      mode: 0o644,
+    });
+  }
+  return entries;
+}
+
+async function writeManagedFile(destPath, contentBuffer, mode) {
+  await mkdir(dirname(destPath), { recursive: true });
+  await writeFile(destPath, contentBuffer, { mode });
+  if (mode === 0o755) await chmod(destPath, 0o755);
+}
+
+function normalizeTargets(targets) {
+  const list = Array.isArray(targets)
+    ? targets
+    : String(targets || 'both')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+  if (list.includes('both')) return ['codex', 'claude'];
+  const valid = list.filter((t) => t === 'codex' || t === 'claude');
+  if (!valid.length) throw new Error('invalid_targets');
+  return [...new Set(valid)];
+}
+
+export async function installHooks({ target, force = false } = {}) {
+  const repoRoot = resolve(target);
+  const sourceHook = join(repoRoot, MANAGED_SUBDIR, 'hooks/pre-commit');
+  if (!(await exists(sourceHook))) {
+    throw new Error('harness_not_initialized: run init before install-hooks');
+  }
+  const hookDest = join(repoRoot, '.githooks/pre-commit');
+  const content = await readFile(sourceHook);
+  const existing = await exists(hookDest);
+  let status = 'installed';
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isFile()) throw new Error('invalid_hook_destination');
+    const prev = await readFile(hookDest);
+    if (prev.equals(content)) {
+      status = 'unchanged';
+    } else if (!force) {
+      throw new Error('existing_pre_commit_hook_differs: pass --force to replace');
+    } else {
+      status = 'replaced';
+    }
+  }
+  if (status !== 'unchanged') {
+    await writeManagedFile(hookDest, content, 0o755);
+  }
+  let hooksPathConfigured = false;
+  if (await exists(join(repoRoot, '.git'))) {
+    execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+    hooksPathConfigured = true;
+  }
+  return { status, hookPath: '.githooks/pre-commit', hooksPathConfigured };
+}
+
+export async function syncHarness({
+  mode = 'sync',
+  target,
+  sourceRoot = DEFAULT_SOURCE_ROOT,
+  projectName,
+  projectId,
+  documentId,
+  repositoryId,
+  baynexUrl,
+  kitRepo,
+  kitRef,
+  baseBranch,
+  crossOwner,
+  targets,
+  withDecisionsReview,
+  updateWorkflow = false,
+  installHooksFlag = false,
+  forceHooks = false,
+} = {}) {
+  if (!target) throw new Error('target_required');
+  const repoRoot = resolve(target);
+  const resolvedSource = resolve(sourceRoot);
+  const manifestPath = join(repoRoot, MANAGED_SUBDIR, 'manifest.json');
+  const prevManifest = (await exists(manifestPath))
+    ? JSON.parse(await readFile(manifestPath, 'utf8'))
+    : null;
+
+  if (mode === 'sync' && !prevManifest) {
+    throw new Error('harness_not_initialized: run init first');
+  }
+
+  const effectiveKitRepo = kitRepo ?? prevManifest?.kit?.repository ?? 'koikenosalmon/baynex-agent-skills';
+  const effectiveKitRef = kitRef ?? prevManifest?.kit?.ref ?? 'main';
+  const effectiveBaseBranch = baseBranch ?? prevManifest?.kit?.baseBranch ?? 'main';
+  const effectiveCrossOwner = crossOwner ?? prevManifest?.kit?.crossOwner ?? false;
+  const effectiveTargets = normalizeTargets(targets ?? prevManifest?.targets ?? 'both');
+  const effectiveWithWorkflow =
+    withDecisionsReview ?? (mode === 'init' ? true : Boolean(prevManifest?.workflow?.enabled));
+
+  // Pre-validate existing AGENTS.md and CLAUDE.md markers before writing anything (fail-closed).
+  const agentsPath = join(repoRoot, 'AGENTS.md');
+  const claudePath = join(repoRoot, 'CLAUDE.md');
+  const agentsManaged = renderAgentsManagedBlock({ kitRepo: effectiveKitRepo, kitRef: effectiveKitRef });
+  const claudeManaged = renderClaudeManagedBlock();
+
+  const existingAgents = (await exists(agentsPath)) ? await readFile(agentsPath, 'utf8') : null;
+  const existingClaude = (await exists(claudePath)) ? await readFile(claudePath, 'utf8') : null;
+
+  const nextAgents = existingAgents !== null
+    ? spliceManagedBlock(existingAgents, agentsManaged)
+    : renderStarterAgents({ projectName, projectId, documentId, repositoryId, baynexUrl, managedBlock: agentsManaged });
+
+  const nextClaude = existingClaude !== null
+    ? spliceManagedBlock(existingClaude, claudeManaged)
+    : renderStarterClaude({ projectName, managedBlock: claudeManaged });
+
+  const sourceFiles = await collectSourceHarnessFiles(resolvedSource);
+  const manifestFiles = [];
+  for (const item of sourceFiles) {
+    const content = await readFile(join(resolvedSource, item.src));
+    const destRel = `${MANAGED_SUBDIR}/${item.dest}`;
+    await writeManagedFile(join(repoRoot, destRel), content, item.mode);
+    manifestFiles.push({ path: destRel, sha256: sha256(content), bytes: content.byteLength });
+  }
+
+  const adapterContent = Buffer.from(renderSkillAdapter(), 'utf8');
+  for (const client of effectiveTargets) {
+    const adapterRel = client === 'codex'
+      ? '.agents/skills/baynex-dev/SKILL.md'
+      : '.claude/skills/baynex-dev/SKILL.md';
+    await writeManagedFile(join(repoRoot, adapterRel), adapterContent, 0o644);
+    manifestFiles.push({ path: adapterRel, sha256: sha256(adapterContent), bytes: adapterContent.byteLength });
+  }
+
+  await writeFile(agentsPath, nextAgents, 'utf8');
+  await writeFile(claudePath, nextClaude, 'utf8');
+
+  let workflowStatus = 'skipped';
+  let workflowSha256 = prevManifest?.workflow?.sha256 ?? null;
+  if (effectiveWithWorkflow) {
+    const workflowRel = '.github/workflows/decisions-pr-review.yml';
+    const workflowPath = join(repoRoot, workflowRel);
+    const rendered = Buffer.from(
+      await renderCallerWorkflow({
+        sourceRoot: resolvedSource,
+        kitRepo: effectiveKitRepo,
+        kitRef: effectiveKitRef,
+        baseBranch: effectiveBaseBranch,
+        crossOwner: effectiveCrossOwner,
+      }),
+      'utf8',
+    );
+    const existingWf = await exists(workflowPath);
+    if (!existingWf) {
+      await writeManagedFile(workflowPath, rendered, 0o644);
+      workflowStatus = 'created';
+      workflowSha256 = sha256(rendered);
+    } else {
+      const currentBytes = await readFile(workflowPath);
+      const currentHash = sha256(currentBytes);
+      if (currentHash === sha256(rendered)) {
+        workflowStatus = 'unchanged';
+        workflowSha256 = currentHash;
+      } else if (updateWorkflow || (prevManifest?.workflow?.sha256 && currentHash === prevManifest.workflow.sha256)) {
+        await writeManagedFile(workflowPath, rendered, 0o644);
+        workflowStatus = 'updated';
+        workflowSha256 = sha256(rendered);
+      } else {
+        workflowStatus = 'preserved_custom_workflow';
+      }
+    }
+
+    const reviewLintPath = join(repoRoot, '.review-lint.json');
+    if (!(await exists(reviewLintPath))) {
+      const minimalConfig = await readFile(join(resolvedSource, 'templates/review-lint.minimal.json'));
+      await writeManagedFile(reviewLintPath, minimalConfig, 0o644);
+    }
+  }
+
+  const manifest = {
+    schemaVersion: 1,
+    harnessVersion: HARNESS_VERSION,
+    sourceCommit: detectSourceCommit(resolvedSource),
+    syncedAt: new Date().toISOString(),
+    targets: effectiveTargets,
+    kit: {
+      repository: effectiveKitRepo,
+      ref: effectiveKitRef,
+      baseBranch: effectiveBaseBranch,
+      crossOwner: effectiveCrossOwner,
+    },
+    workflow: {
+      enabled: effectiveWithWorkflow,
+      path: '.github/workflows/decisions-pr-review.yml',
+      sha256: workflowSha256,
+    },
+    files: manifestFiles.sort((a, b) => a.path.localeCompare(b.path)),
+  };
+  await writeManagedFile(manifestPath, Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8'), 0o644);
+
+  let hooksResult = null;
+  if (installHooksFlag) {
+    hooksResult = await installHooks({ target: repoRoot, force: forceHooks });
+  }
+
+  return {
+    ok: true,
+    mode,
+    target: repoRoot,
+    harnessVersion: HARNESS_VERSION,
+    managedFiles: manifest.files.length,
+    targets: effectiveTargets,
+    workflowStatus,
+    hooks: hooksResult,
+  };
+}
+
+export async function checkHarness({ target, sourceRoot = null, skipQualityGate = false } = {}) {
+  if (!target) throw new Error('target_required');
+  const repoRoot = resolve(target);
+  const errors = [];
+  const manifestPath = join(repoRoot, MANAGED_SUBDIR, 'manifest.json');
+  if (!(await exists(manifestPath))) {
+    return { ok: false, errors: [{ kind: 'missing_manifest', file: `${MANAGED_SUBDIR}/manifest.json` }], qualityGate: null };
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  } catch (error) {
+    return { ok: false, errors: [{ kind: 'invalid_manifest', file: `${MANAGED_SUBDIR}/manifest.json`, detail: error.message }], qualityGate: null };
+  }
+
+  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.files)) {
+    errors.push({ kind: 'invalid_manifest_schema', file: `${MANAGED_SUBDIR}/manifest.json` });
+  } else {
+    for (const entry of manifest.files) {
+      const abs = join(repoRoot, entry.path);
+      const info = await exists(abs);
+      if (!info || info.isSymbolicLink() || !info.isFile()) {
+        errors.push({ kind: 'missing_managed_file', file: entry.path });
+        continue;
+      }
+      const bytes = await readFile(abs);
+      if (sha256(bytes) !== entry.sha256) {
+        errors.push({ kind: 'digest_mismatch', file: entry.path });
+      }
+    }
+  }
+
+  for (const docRel of ['AGENTS.md', 'CLAUDE.md']) {
+    const abs = join(repoRoot, docRel);
+    if (!(await exists(abs))) {
+      errors.push({ kind: 'missing_entrypoint', file: docRel });
+      continue;
+    }
+    const text = await readFile(abs, 'utf8');
+    try {
+      const beginIdx = text.indexOf(MARKER_BEGIN);
+      const endIdx = text.indexOf(MARKER_END);
+      if (beginIdx === -1 || endIdx === -1 || beginIdx >= endIdx) {
+        errors.push({ kind: 'missing_or_malformed_markers', file: docRel });
+      }
+    } catch {
+      errors.push({ kind: 'missing_or_malformed_markers', file: docRel });
+    }
+  }
+
+  // Verify all local markdown links resolve.
+  const markdownFiles = ['AGENTS.md', 'CLAUDE.md'];
+  if (Array.isArray(manifest.files)) {
+    for (const entry of manifest.files) {
+      if (entry.path.endsWith('.md')) markdownFiles.push(entry.path);
+    }
+  }
+  for (const rel of [...new Set(markdownFiles)]) {
+    const abs = join(repoRoot, rel);
+    if (!(await exists(abs))) continue;
+    const text = await readFile(abs, 'utf8');
+    for (const link of extractLocalMarkdownLinks(text)) {
+      const resolved = resolve(dirname(abs), link);
+      const info = await stat(resolved).catch(() => null);
+      if (!info) {
+        errors.push({ kind: 'broken_link', file: rel, detail: link });
+      }
+    }
+  }
+
+  if (sourceRoot) {
+    const resolvedSource = resolve(sourceRoot);
+    const sourceFiles = await collectSourceHarnessFiles(resolvedSource);
+    for (const item of sourceFiles) {
+      const expectedHash = sha256(await readFile(join(resolvedSource, item.src)));
+      const destRel = `${MANAGED_SUBDIR}/${item.dest}`;
+      const actualPath = join(repoRoot, destRel);
+      if (!(await exists(actualPath))) {
+        errors.push({ kind: 'source_drift_missing', file: destRel });
+      } else if (sha256(await readFile(actualPath)) !== expectedHash) {
+        errors.push({ kind: 'source_drift', file: destRel });
+      }
+    }
+  }
+
+  let qualityGate = null;
+  if (!skipQualityGate) {
+    qualityGate = await runQualityGate({ target: repoRoot, staged: false });
+    if (!qualityGate.ok) {
+      for (const failure of qualityGate.failures) {
+        errors.push({ kind: `quality_gate:${failure.kind}`, file: failure.file, detail: failure.detail });
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, target: repoRoot, checkedFiles: manifest.files?.length ?? 0, errors, qualityGate };
+}
+
+function parseCli(argv) {
+  const [command, ...rest] = argv;
+  const opts = {};
+  for (let i = 0; i < rest.length; i++) {
+    const token = rest[i];
+    if (!token.startsWith('--')) throw new Error(`unexpected_argument:${token}`);
+    const eq = token.indexOf('=');
+    let key;
+    let value;
+    if (eq !== -1) {
+      key = token.slice(2, eq);
+      value = token.slice(eq + 1);
+    } else {
+      key = token.slice(2);
+      const flagKeys = new Set([
+        'cross-owner', 'with-decisions-review', 'no-decisions-review',
+        'update-workflow', 'install-hooks', 'force', 'staged', 'json', 'skip-quality-gate',
+      ]);
+      if (flagKeys.has(key)) value = true;
+      else if (rest[i + 1] !== undefined) value = rest[++i];
+      else throw new Error(`missing_value:--${key}`);
+    }
+    opts[key] = value;
+  }
+  return { command, opts };
+}
+
+async function main(argv) {
+  if (!argv.length || argv[0] === '--help' || argv[0] === '-h') {
+    console.log([
+      'Usage:',
+      '  baynex-harness init --target <dir> [--project-name <name>] [--project-id <id>] [--document-id <id>] [--repository-id <id>] [--baynex-url <url>] [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--no-decisions-review] [--targets both|codex|claude] [--install-hooks]',
+      '  baynex-harness sync --target <dir> [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--update-workflow] [--targets both|codex|claude]',
+      '  baynex-harness check --target <dir> [--source <harness-dir>] [--skip-quality-gate]',
+      '  baynex-harness quality-gate --target <dir> [--staged] [--json]',
+      '  baynex-harness install-hooks --target <dir> [--force]',
+    ].join('\n'));
+    return;
+  }
+  const { command, opts } = parseCli(argv);
+  const target = opts.target || process.cwd();
+  if (command === 'init' || command === 'sync') {
+    const withDecisionsReview = opts['no-decisions-review']
+      ? false
+      : opts['with-decisions-review']
+        ? true
+        : undefined;
+    const result = await syncHarness({
+      mode: command,
+      target,
+      sourceRoot: opts.source || DEFAULT_SOURCE_ROOT,
+      projectName: opts['project-name'],
+      projectId: opts['project-id'],
+      documentId: opts['document-id'],
+      repositoryId: opts['repository-id'],
+      baynexUrl: opts['baynex-url'],
+      kitRepo: opts['kit-repo'],
+      kitRef: opts['kit-ref'],
+      baseBranch: opts['base-branch'],
+      crossOwner: opts['cross-owner'] ? true : undefined,
+      targets: opts.targets,
+      withDecisionsReview,
+      updateWorkflow: Boolean(opts['update-workflow']),
+      installHooksFlag: Boolean(opts['install-hooks']),
+      forceHooks: Boolean(opts.force),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (command === 'check') {
+    const result = await checkHarness({
+      target,
+      sourceRoot: opts.source || null,
+      skipQualityGate: Boolean(opts['skip-quality-gate']),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === 'quality-gate') {
+    const result = await runQualityGate({ target, staged: Boolean(opts.staged) });
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === 'install-hooks') {
+    const result = await installHooks({ target, force: Boolean(opts.force) });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  throw new Error(`unknown_command:${command}`);
+}
+
+function isCliEntrypoint(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(metaUrl));
+  } catch {
+    return false;
+  }
+}
+
+if (isCliEntrypoint(import.meta.url)) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(JSON.stringify({ ok: false, error: error.message }));
+    process.exitCode = 2;
+  });
+}

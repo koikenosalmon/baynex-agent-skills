@@ -1,0 +1,18 @@
+{
+  "name": "@baynex/review-lint",
+  "version": "0.1.0",
+  "description": "Read-only, incremental architecture review using the OpenAI Decisions API",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.0.0" },
+  "bin": { "review-lint": "bin/review-lint.mjs" },
+  "files": ["bin", "lib", "schemas", "examples", "fixtures", "tools", "npm-shrinkwrap.json", "README.md", "SOURCE.md"],
+  "scripts": { "test": "node --test test/*.test.mjs", "check": "node --check bin/review-lint.mjs" },
+  "dependencies": {
+    "@ast-grep/napi": "0.51.1",
+    "@ast-grep/lang-python": "0.0.6",
+    "@ast-grep/lang-dart": "0.0.7",
+    "ajv": "8.17.1",
+    "picomatch": "4.0.3"
+  }
+}

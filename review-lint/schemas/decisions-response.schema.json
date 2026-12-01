@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Pinned consumed choice/refusal subset of Decisions, 2026-11-06",
+  "type": "object", "required": ["model", "answers", "usage"],
+  "properties": {
+    "model": { "const": "gpt-6-luna" },
+    "answers": { "type": "array", "items": { "oneOf": [
+      { "type": "object", "required": ["type", "name"], "properties": { "type": { "const": "refusal" }, "name": { "type": ["string", "null"] } } },
+      { "type": "object", "required": ["type", "name", "choice", "confidence", "probabilities"], "properties": {
+        "type": { "const": "choice" }, "name": { "type": ["string", "null"] }, "choice": { "type": "string" }, "confidence": { "$ref": "#/definitions/probability" },
+        "probabilities": { "type": "array", "items": { "type": "object", "required": ["value", "probability"], "properties": { "value": { "type": "string" }, "probability": { "$ref": "#/definitions/probability" } } } }
+      } }
+    ] } },
+    "usage": { "type": "object", "required": ["input_tokens", "output_tokens", "total_tokens", "input_tokens_details", "output_tokens_details"], "properties": {
+      "input_tokens": { "$ref": "#/definitions/token" }, "output_tokens": { "$ref": "#/definitions/token" }, "total_tokens": { "$ref": "#/definitions/token" },
+      "input_tokens_details": { "type": "object", "required": ["cached_tokens", "cache_write_tokens"], "properties": { "cached_tokens": { "$ref": "#/definitions/token" }, "cache_write_tokens": { "$ref": "#/definitions/token" } } },
+      "output_tokens_details": { "type": "object", "required": ["reasoning_tokens"], "properties": { "reasoning_tokens": { "$ref": "#/definitions/token" } } }
+    } }
+  },
+  "definitions": { "probability": { "type": "number", "minimum": 0, "maximum": 1 }, "token": { "type": "integer", "minimum": 0 } }
+}

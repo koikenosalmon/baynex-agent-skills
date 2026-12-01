@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "prContextPaths": [
+    "docs/review-context/"
+  ],
+  "contextFiles": [],
+  "prReferencedContracts": []
+}

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { validateKitLayout } from './validate-distribution.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { validateCommonHarnessLayout, validateKitLayout } from './validate-distribution.mjs';
 
 test('kit validator rejects a missing caller workflow template', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'kit-layout-'));
@@ -34,5 +34,53 @@ test('kit validator rejects a workflow that puts app config into the matrix or d
     assert.notEqual(content, original, label);
     await writeFile(file, content);
     await assert.rejects(() => validateKitLayout(kit, workflows), /app-distribution\.yml/, label);
+  }
+});
+
+async function copyHarnessFixture(baseDir) {
+  const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+  await mkdir(join(baseDir, '.github/workflows'), { recursive: true });
+  await mkdir(join(baseDir, 'skills'), { recursive: true });
+  await cp(join(repoRoot, 'harness'), join(baseDir, 'harness'), { recursive: true });
+  await cp(join(repoRoot, 'skills/baynex-dev'), join(baseDir, 'skills/baynex-dev'), { recursive: true });
+  await cp(join(repoRoot, 'review-lint'), join(baseDir, 'review-lint'), { recursive: true });
+  await cp(
+    join(repoRoot, '.github/workflows/decisions-pr-review.yml'),
+    join(baseDir, '.github/workflows/decisions-pr-review.yml'),
+  );
+  await cp(join(repoRoot, 'harness-export-manifest.json'), join(baseDir, 'harness-export-manifest.json'));
+  return pathToFileURL(`${baseDir}/`);
+}
+
+test('common harness validator passes on valid layout and rejects drift, workflow issues, and public leaks', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'harness-layout-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const fixtureUrl = await copyHarnessFixture(base);
+  await validateCommonHarnessLayout(fixtureUrl);
+
+  // 1. Reject content drift between skills/baynex-dev and harness/skills/baynex-dev.
+  const skillPath = join(base, 'skills/baynex-dev/SKILL.md');
+  const origSkill = await readFile(skillPath, 'utf8');
+  await writeFile(skillPath, `${origSkill}\n# drift\n`);
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /content drift/);
+  await writeFile(skillPath, origSkill);
+
+  // 2. Reject undeclared secret in decisions-pr-review.yml.
+  const wfPath = join(base, '.github/workflows/decisions-pr-review.yml');
+  const origWf = await readFile(wfPath, 'utf8');
+  await writeFile(wfPath, origWf.replace('BAYNEX_OPENAI_API_KEY:\n        required: false\n', ''));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /declared secrets/);
+  await writeFile(wfPath, origWf);
+
+  // 3. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
+  const leakPath = join(base, 'harness/leak-test.md');
+  for (const [label, text, pattern] of [
+    ['slack channel id', 'Channel: C0TESTCHAN12\n', /slack_channel_id/],
+    ['local path', 'Path: /Users/exampleuser/work\n', /local_machine_path/],
+    ['non-example email', 'Contact: person@internal-corp.test\n', /non_example_email/],
+  ]) {
+    await writeFile(leakPath, text);
+    await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), pattern, label);
+    await rm(leakPath);
   }
 });

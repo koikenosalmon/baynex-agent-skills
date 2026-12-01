@@ -14,6 +14,7 @@ Skillのソースコードは公開されていますが、Baynexの仕様書デ
 | `baynex-update-specifications` | Slack監査付きの仕様・構造・カタログ・保証・タスク更新 | あり |
 | `baynex-manage-ui-definitions` | 画面、状態、HTML、仕様リンクの参照・更新 | あり |
 | `baynex-app-distribution-setup` | アプリリポジトリの Baynex「アプリ配布」設定と確認 | GCP / GitHub 設定 |
+| `baynex-dev` | 共通開発ハーネスの6プレイブック・10原則・実測証跡ベースの開発進行 | なし（ガイド） |
 
 ## Import
 
@@ -31,6 +32,7 @@ cp -R baynex-agent-skills/skills/baynex-read-specifications .agents/skills/
 cp -R baynex-agent-skills/skills/baynex-update-specifications .agents/skills/
 cp -R baynex-agent-skills/skills/baynex-manage-ui-definitions .agents/skills/
 cp -R baynex-agent-skills/skills/baynex-app-distribution-setup .agents/skills/
+cp -R baynex-agent-skills/skills/baynex-dev .agents/skills/
 ```
 
 `.agents/skills` を探索しないクライアントでは、そのクライアント固有のSkillディレクトリへ同じフォルダを配置してください。Claude Codeでは `.claude/skills` が一般的です。Skill機構を持たないエージェントでは、選択した `SKILL.md` をプロジェクト指示としてimportし、相対参照される `references/` も一緒に渡します。
@@ -67,6 +69,74 @@ node scripts/baynex-mcp-stdio.mjs --verify
 ```
 
 リポジトリルートはCodex pluginとしても利用できます。`.codex-plugin/plugin.json` と `.mcp.json` がSkillと同じstdioアダプターを登録します。
+
+## Common Harness & Decisions PR Review kit
+
+他プロジェクト（Node/TS・Flutter/Dart・Python など）へ、共通開発ハーネス（`COMMON_HARNESS.md`、`CODE_STANDARDS_COMMON.md`、`baynex-dev` スキル、最小品質ゲート `quality-gate.mjs`）と再利用可能な Decisions PR 差分レビュー（Gemini / OpenAI Decisions API）を 1 コマンドでインポート・再同期できます。詳細は [harness/README.md](harness/README.md) と [review-lint/README.md](review-lint/README.md) を参照してください。
+
+### 1 コマンドでの導入・再同期
+
+```sh
+git clone --depth 1 https://github.com/koikenosalmon/baynex-agent-skills.git ../baynex-agent-skills
+
+# 初回インポート（.baynex/harness/、.agents/.claude スキルアダプタ、AGENTS.md / CLAUDE.md 管理ブロック、caller workflow を生成）
+node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs init \
+  --target . \
+  --project-name "Your Project" \
+  --project-id "<baynex-project-id>" \
+  --document-id "<baynex-document-id>" \
+  --repository-id "<repository-id>" \
+  --kit-repo "koikenosalmon/baynex-agent-skills" \
+  --kit-ref main
+
+# 最新版への再同期（AGENTS.md / CLAUDE.md のプロジェクト固有記述やカスタム設定は保持）
+node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs sync --target .
+
+# ハーネス整合と最小品質ゲートの確認
+node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs check --target .
+node .baynex/harness/scripts/quality-gate.mjs
+```
+
+### Decisions PR 差分レビュー（Reusable Workflow）
+
+対象リポジトリの GitHub Actions Secrets に `BAYNEX_GEMINI_API_KEY`（または `BAYNEX_OPENAI_API_KEY`）を設定し、`.github/workflows/decisions-pr-review.yml` に数行の caller workflow を置くだけで利用できます（`init` 時に自動生成されます）。
+
+```yaml
+name: Decisions code diff review
+
+on:
+  schedule:
+    - cron: '17 0,12 * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Optional same-repository PR number
+        required: false
+        type: string
+      diagnose_evidence:
+        description: Inspect evidence for one PR without publishing a review status
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  review:
+    uses: koikenosalmon/baynex-agent-skills/.github/workflows/decisions-pr-review.yml@main
+    with:
+      kit-repository: koikenosalmon/baynex-agent-skills
+      kit-ref: main
+      base-branch: main
+      pr-number: ${{ inputs.pr_number || '' }}
+      diagnose-evidence: ${{ inputs.diagnose_evidence == true }}
+    secrets: inherit
+```
+
+- 別オーナー／別組織のリポジトリから呼ぶ場合は `--cross-owner` を付けて `init` するか、[harness/templates/caller-decisions-pr-review-cross-owner.yml](harness/templates/caller-decisions-pr-review-cross-owner.yml) を使い、`BAYNEX_GEMINI_API_KEY` / `BAYNEX_OPENAI_API_KEY` を明示的に渡してください。
+- 再現性を固定したい場合は `@main` / `kit-ref: main` の代わりに特定のコミット SHA（またはリリースブランチ）を指定できます。
 
 ## App Distribution kit
 

@@ -1,0 +1,53 @@
+{
+  "fetchedDate": "2026-11-06",
+  "sources": [
+    {
+      "source": "decisions-guide",
+      "url": "https://developers.openai.com/api/docs/guides/decisions.md",
+      "sha256": "ec2c5d873c9499ea9d5bb9e9bc4c6cdb0cb2c324be16f94154b9af7a606dbf12",
+      "bytes": 37788
+    },
+    {
+      "source": "decisions-create",
+      "url": "https://developers.openai.com/api/reference/resources/decisions/methods/create.md",
+      "sha256": "81ed3d5acafa86851393852652fbaa33b1f44b2a85ac1a7ca14b273d4a9d06cd",
+      "bytes": 22781
+    },
+    {
+      "source": "decisions-cli",
+      "url": "https://developers.openai.com/api/reference/cli/resources/decisions/methods/create.md",
+      "sha256": "57589e9637a10300767fa4bc656f02b3351c0051039b992df795c5acac40d367",
+      "bytes": 5804
+    },
+    {
+      "source": "pricing",
+      "url": "https://developers.openai.com/api/docs/pricing.md",
+      "sha256": "cce7d025c084192ff382095b95d0c9826b0659e0fff2dada2fb7ec8db4bf8c8a",
+      "bytes": 22164
+    },
+    {
+      "source": "jev-article",
+      "url": "https://zenn.dev/mizchi/articles/jev-lint-intro",
+      "sha256": "88aa9299d7a67ab41526aa9d02413e99ca50a5ec2a84a84f6d1147793448e743",
+      "bytes": 95574
+    },
+    {
+      "source": "ast-grep-js-api",
+      "url": "https://ast-grep.github.io/guide/api-usage/js-api",
+      "sha256": "22caa967f41a0d4c8678e39f495cbf36d882bcd4d180af6e51cf24e535899e2b",
+      "bytes": 132128
+    },
+    {
+      "source": "ast-grep-api",
+      "url": "https://ast-grep.github.io/reference/api",
+      "sha256": "414eea4dccbd8feb87f44b20b3f1db59efa556cf86ba6d5ebc24c59f616f974d",
+      "bytes": 139882
+    },
+    {
+      "source": "ast-grep-langs",
+      "url": "https://raw.githubusercontent.com/ast-grep/langs/main/README.md",
+      "sha256": "f91336fdaf611908a31e05d3771619e900c1a9c77d2ca0de0a5d9b826990b5e4",
+      "bytes": 2816
+    }
+  ]
+}
