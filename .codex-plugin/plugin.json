@@ -8,13 +8,13 @@
   "homepage": "https://github.com/koikenosalmon/baynex-agent-skills",
   "repository": "https://github.com/koikenosalmon/baynex-agent-skills",
   "license": "MIT",
-  "keywords": ["baynex", "agent-skills", "mcp", "specifications", "ui-definitions", "app-distribution"],
+  "keywords": ["baynex", "agent-skills", "mcp", "specifications", "ui-definitions", "app-distribution", "harness"],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Baynex Agent Skills",
-    "shortDescription": "Manage Baynex specifications, UI definitions, and app distribution setup.",
-    "longDescription": "Portable Agent Skills for Baynex specifications, stateful HTML UI definitions, and setting up reusable app distribution CI.",
+    "shortDescription": "Manage Baynex specifications, UI definitions, common harness playbooks, and app distribution setup.",
+    "longDescription": "Portable Agent Skills for Baynex specifications, stateful HTML UI definitions, common engineering harness playbooks, and reusable CI kits.",
     "developerName": "Baynex",
     "category": "Productivity",
     "capabilities": ["Read", "Write"],
@@ -23,7 +23,8 @@
       "Read the relevant Baynex specification before implementation.",
       "Apply this Slack-approved specification change safely.",
       "Inspect the UI states linked to this requirement.",
-      "Set up this app repository for Baynex app distribution."
+      "Set up this app repository for Baynex app distribution.",
+      "Follow $baynex-dev playbooks and minimal quality-gate checks for this engineering task."
     ]
   }
 }

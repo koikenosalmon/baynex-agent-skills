@@ -1,0 +1,4 @@
+interface:
+  display_name: "Baynex: Dev Playbooks"
+  short_description: "Route engineering tasks to pstack-adapted playbooks, principles, and evidence-based verification"
+  default_prompt: "Use $baynex-dev to follow the task playbook, steering principles, and minimal hard-gate verification."

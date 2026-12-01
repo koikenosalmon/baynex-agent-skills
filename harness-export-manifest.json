@@ -1,0 +1,338 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "667c7f3b94156446be66173321a9e1a14f502661",
+  "exportedAt": "2026-12-01T01:19:33.667Z",
+  "kitRepository": "koikenosalmon/baynex-agent-skills",
+  "files": [
+    {
+      "path": ".github/workflows/decisions-pr-review.yml",
+      "sha256": "3c057c99c34e6154f1ca9744ac0c70341401405e7a5c6102fb8d354644708d46",
+      "bytes": 8338
+    },
+    {
+      "path": "harness/CODE_STANDARDS_COMMON.md",
+      "sha256": "7edcf4124435d99dedca83a0f14099039261c15ab2cc29a640128da0cbfd296a",
+      "bytes": 4832
+    },
+    {
+      "path": "harness/COMMON_HARNESS.md",
+      "sha256": "b9ddcfc4dcb24a040630659a94addb05b1ef13dd56231eea9167e695f244e42c",
+      "bytes": 5188
+    },
+    {
+      "path": "harness/hooks/pre-commit",
+      "sha256": "e6058623c50cff355fd2e2b97ff4aa47824d7a4de82528df207a55f8e908071b",
+      "bytes": 407
+    },
+    {
+      "path": "harness/README.md",
+      "sha256": "151e1048322bff2722eded2e6ca166e892a9a9c496375d9a4bffddf5b474651f",
+      "bytes": 5487
+    },
+    {
+      "path": "harness/scripts/baynex-harness.mjs",
+      "sha256": "ca85a36566b460cc709818e2290eb91eec2f1b524a3f0e831406f8c14f3a3a41",
+      "bytes": 24737
+    },
+    {
+      "path": "harness/scripts/quality-gate.mjs",
+      "sha256": "e15534eb1632be065a6e6eed33dc710ea16edc4065c9c0279307e8322b6dc3ca",
+      "bytes": 8937
+    },
+    {
+      "path": "harness/scripts/select-pr-review.mjs",
+      "sha256": "a8d3a9514dd6f5bcaf80433be3cf6399d5b187ba3a0ed6cb1c41e85cad99b9bb",
+      "bytes": 5211
+    },
+    {
+      "path": "harness/skills/baynex-dev/agents/openai.yaml",
+      "sha256": "fe404da92d048d0b4414bdf61c38bba4bff8711b1ed860051ea0da1dc24de613",
+      "bytes": 293
+    },
+    {
+      "path": "harness/skills/baynex-dev/LICENSE-pstack.txt",
+      "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
+      "bytes": 1067
+    },
+    {
+      "path": "harness/skills/baynex-dev/playbooks/blast-radius.md",
+      "sha256": "aa94ac8938c73e943e36d7f0b8a96c02d94c8a439c65acbd057308dd73ea6b88",
+      "bytes": 2041
+    },
+    {
+      "path": "harness/skills/baynex-dev/playbooks/bug-fix.md",
+      "sha256": "bf262138dafd37a7e4ab5ca887412421ff8b0b9a755435b14c81dc2da13bab36",
+      "bytes": 1930
+    },
+    {
+      "path": "harness/skills/baynex-dev/playbooks/feature.md",
+      "sha256": "a3eef77aff9fb8583241934ee3515ce703592fdc32ecd1dfbfa637943ac69835",
+      "bytes": 2297
+    },
+    {
+      "path": "harness/skills/baynex-dev/playbooks/investigation.md",
+      "sha256": "9a26cf7d0aaa517482dba2a2f9a4471661eccf6c101a26ddb5278e4aae7bed59",
+      "bytes": 1306
+    },
+    {
+      "path": "harness/skills/baynex-dev/playbooks/pr-delivery.md",
+      "sha256": "cdf173fedd6b3a9ba15d8d95f3e6af192804e431e2cd3ea2f4bd0f9ea0c13573",
+      "bytes": 2136
+    },
+    {
+      "path": "harness/skills/baynex-dev/playbooks/refactoring.md",
+      "sha256": "5b069aed3095f354e6578c8c534f0174778411988d1d676c22e25f793858a0ee",
+      "bytes": 2110
+    },
+    {
+      "path": "harness/skills/baynex-dev/references/correct-and-verify.md",
+      "sha256": "5afa3c0c93347ab8fbb2b9d52feffe27aa88fe33e5ac877e293cf365746d8ca8",
+      "bytes": 3715
+    },
+    {
+      "path": "harness/skills/baynex-dev/references/principles.md",
+      "sha256": "78e5d83d501d0ba5671a77de97290a5ebf4d2ba0bfb4d68ff4122bd024b39b1e",
+      "bytes": 6004
+    },
+    {
+      "path": "harness/skills/baynex-dev/SKILL.md",
+      "sha256": "1f2e2fb3def8a864c2ef62843d20bddb90db4c0c8022ba8ded1bf46a60cf788d",
+      "bytes": 4032
+    },
+    {
+      "path": "harness/skills/baynex-dev/UPSTREAM.md",
+      "sha256": "016e64636f7ea685c4afc5ad175db3fd9a9c2322c53d05f598fcc19f746a2972",
+      "bytes": 1611
+    },
+    {
+      "path": "harness/templates/caller-decisions-pr-review-cross-owner.yml",
+      "sha256": "db81d143a19b0b995c499d625d34bac1bbe007ac2dcd1377da031bbc0198e5d9",
+      "bytes": 929
+    },
+    {
+      "path": "harness/templates/caller-decisions-pr-review.yml",
+      "sha256": "e0207cb5412f666f72b660629e4456ce4ff84fa32ebbd73dd2ef56bc81c965dd",
+      "bytes": 805
+    },
+    {
+      "path": "harness/templates/review-lint.minimal.json",
+      "sha256": "5ce9b2afcb21d4e1d655b93909fcc3c611230f2f721a065af2a659e021ef5c71",
+      "bytes": 126
+    },
+    {
+      "path": "review-lint/bin/pr-review.mjs",
+      "sha256": "4db2405669c4e736765bb26566511ecd35eef61f08b5769dfafb46f8a5df1b23",
+      "bytes": 13519
+    },
+    {
+      "path": "review-lint/bin/review-lint.mjs",
+      "sha256": "cb77b281f3858bcea84dfbbe2f97c0a5b5df492443e46de5482c8b749c9a1b98",
+      "bytes": 3258
+    },
+    {
+      "path": "review-lint/lib/config.mjs",
+      "sha256": "be953774752eb0058bb4cee9738d3615370192149d49064bb558ba7e0cdebdea",
+      "bytes": 3341
+    },
+    {
+      "path": "review-lint/lib/decisions.mjs",
+      "sha256": "b31ec0b250a09a702fc7b2388df0b405e6ff1088e73e565c12c79ea3b1fad62d",
+      "bytes": 4641
+    },
+    {
+      "path": "review-lint/lib/engine.mjs",
+      "sha256": "829506384c6d75d66cd7bf0cf07dde5f7b4ade2361ad7113c0d6b03540522a0e",
+      "bytes": 17630
+    },
+    {
+      "path": "review-lint/lib/gemini-decisions.mjs",
+      "sha256": "7bcbf53daf4fc3b574a968d6383567d3ce1fcac08a2290dfd76a067f5bd2a486",
+      "bytes": 14548
+    },
+    {
+      "path": "review-lint/lib/gemini-pr-fixture.mjs",
+      "sha256": "3c16f99bba388c18109a933319586ddb99be7476b8810016c003a40e976ef4d1",
+      "bytes": 2059
+    },
+    {
+      "path": "review-lint/lib/gemini-pr-live.mjs",
+      "sha256": "080b4da129e7e420475c813fb767d094965bbfdbd5e4d7311ba297b1011c5f7a",
+      "bytes": 3184
+    },
+    {
+      "path": "review-lint/lib/gemini-pr-review.mjs",
+      "sha256": "a678da1f1df9039ad56db77665e442f7329927bb5f38097db0416dc9ff32083c",
+      "bytes": 8011
+    },
+    {
+      "path": "review-lint/lib/git.mjs",
+      "sha256": "7d03efa04d89189660e4a4fa0c1928c67ca75ed4e17ded8802550f0ef8f9a6c7",
+      "bytes": 1483
+    },
+    {
+      "path": "review-lint/lib/inventory.mjs",
+      "sha256": "6caa9a4fafef8f7940fc4e60e149b399dc866b28f1e2df5bd91e13c6e4082351",
+      "bytes": 6764
+    },
+    {
+      "path": "review-lint/lib/parser.mjs",
+      "sha256": "15e01582ec1b8c60da4b88683bf9bccc5265e99a73987e5813358ef575511d24",
+      "bytes": 6767
+    },
+    {
+      "path": "review-lint/lib/pr-context-request.mjs",
+      "sha256": "2bd83476464b48a9e5d8bcb8f75831c6d0e48fbeffd6ce3a381f0c30de35c8cb",
+      "bytes": 854
+    },
+    {
+      "path": "review-lint/lib/pr-context.mjs",
+      "sha256": "e61b10cff83ef3fa6e312bae41850219b86b0aa5ded4ded91455dff01fa14759",
+      "bytes": 4069
+    },
+    {
+      "path": "review-lint/lib/pr-review-budget.mjs",
+      "sha256": "1d14840d0cd52a32f0f7f2ad4c12386da9883223d8cbc945ffe4a8b388623f3d",
+      "bytes": 3104
+    },
+    {
+      "path": "review-lint/lib/pr-review-evidence.mjs",
+      "sha256": "bb7b7401fb25c716bf32ea35147e691530671e61ed48a44e0e52d4c25b94550c",
+      "bytes": 5468
+    },
+    {
+      "path": "review-lint/lib/prompt.mjs",
+      "sha256": "e3918a70aba3cacb2880b2a8995c8c81e9e5c3b3d6a46882b7cff85f3e1522ab",
+      "bytes": 3086
+    },
+    {
+      "path": "review-lint/lib/provider-diagnostics.mjs",
+      "sha256": "90c600c48aca4299d2ee226f398484c89a1a5723d660c64faaf2f7e501ac447a",
+      "bytes": 2722
+    },
+    {
+      "path": "review-lint/lib/report.mjs",
+      "sha256": "fc72f19e7d790c70096a790a0d6af13a04f875fa4084ebe782824a2992367c06",
+      "bytes": 3160
+    },
+    {
+      "path": "review-lint/lib/review-layers.mjs",
+      "sha256": "0e9ffa804aeb30a0263ea5987b8a7f4b270787566ca3733cfe5359be538e12bf",
+      "bytes": 2271
+    },
+    {
+      "path": "review-lint/lib/rules.mjs",
+      "sha256": "7ea128ae4e47188ecff189a27ba1fb069042ca9adfc921e4529ae89a9dafe714",
+      "bytes": 15384
+    },
+    {
+      "path": "review-lint/lib/safety.mjs",
+      "sha256": "fabbc19a89d78e5be1cf94e5d7e4b4da890c788b3f827478da625662e51a68de",
+      "bytes": 2908
+    },
+    {
+      "path": "review-lint/lib/store.mjs",
+      "sha256": "2bdd8228103f3fea4e5ec5be459438fd0624fd1454c09bcafdda8277f70516eb",
+      "bytes": 1845
+    },
+    {
+      "path": "review-lint/lib/util.mjs",
+      "sha256": "97c84e6684987cbe76666ec753fd1580ea8538d9ada2cb329b397f6d4a817fde",
+      "bytes": 1633
+    },
+    {
+      "path": "review-lint/npm-shrinkwrap.json",
+      "sha256": "29c0bb4d3866abc0d6d65471c8808fba59a254dfaaa59a2b1ebad03b173ea65e",
+      "bytes": 9843
+    },
+    {
+      "path": "review-lint/package.json",
+      "sha256": "905b53265ba3de83a8bc2e5350e0ccdb4f309c9a44fed9b05653b5f16cae7a1a",
+      "bytes": 685
+    },
+    {
+      "path": "review-lint/README.md",
+      "sha256": "b3aa9b8878a9f78bfb3d6e5f18f609934214f1c9d2888a7659e0df2551bf2a3d",
+      "bytes": 502
+    },
+    {
+      "path": "review-lint/schemas/config.schema.json",
+      "sha256": "32c015537d588b6654ffeefd00cea64cdcbd8e27e003b8b0f1feb71b55d91c96",
+      "bytes": 3393
+    },
+    {
+      "path": "review-lint/schemas/decisions-request.schema.json",
+      "sha256": "34a06a3872b848308b47cba1183732c5cefad9763b2c77a7336119d38b2f9db1",
+      "bytes": 1920
+    },
+    {
+      "path": "review-lint/schemas/decisions-response.schema.json",
+      "sha256": "24b3d7a5b357808735fb4b2e0d58ea9500bad4b52ce67edbb327f82b2d43fde1",
+      "bytes": 1837
+    },
+    {
+      "path": "review-lint/schemas/source-manifest.json",
+      "sha256": "90b340b4ea17f9f240fa1cd36c62b08a9946dd31876703c7bc8f5577f4df9b27",
+      "bytes": 1868
+    },
+    {
+      "path": "skills/baynex-dev/agents/openai.yaml",
+      "sha256": "fe404da92d048d0b4414bdf61c38bba4bff8711b1ed860051ea0da1dc24de613",
+      "bytes": 293
+    },
+    {
+      "path": "skills/baynex-dev/LICENSE-pstack.txt",
+      "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
+      "bytes": 1067
+    },
+    {
+      "path": "skills/baynex-dev/playbooks/blast-radius.md",
+      "sha256": "aa94ac8938c73e943e36d7f0b8a96c02d94c8a439c65acbd057308dd73ea6b88",
+      "bytes": 2041
+    },
+    {
+      "path": "skills/baynex-dev/playbooks/bug-fix.md",
+      "sha256": "bf262138dafd37a7e4ab5ca887412421ff8b0b9a755435b14c81dc2da13bab36",
+      "bytes": 1930
+    },
+    {
+      "path": "skills/baynex-dev/playbooks/feature.md",
+      "sha256": "a3eef77aff9fb8583241934ee3515ce703592fdc32ecd1dfbfa637943ac69835",
+      "bytes": 2297
+    },
+    {
+      "path": "skills/baynex-dev/playbooks/investigation.md",
+      "sha256": "9a26cf7d0aaa517482dba2a2f9a4471661eccf6c101a26ddb5278e4aae7bed59",
+      "bytes": 1306
+    },
+    {
+      "path": "skills/baynex-dev/playbooks/pr-delivery.md",
+      "sha256": "cdf173fedd6b3a9ba15d8d95f3e6af192804e431e2cd3ea2f4bd0f9ea0c13573",
+      "bytes": 2136
+    },
+    {
+      "path": "skills/baynex-dev/playbooks/refactoring.md",
+      "sha256": "5b069aed3095f354e6578c8c534f0174778411988d1d676c22e25f793858a0ee",
+      "bytes": 2110
+    },
+    {
+      "path": "skills/baynex-dev/references/correct-and-verify.md",
+      "sha256": "5afa3c0c93347ab8fbb2b9d52feffe27aa88fe33e5ac877e293cf365746d8ca8",
+      "bytes": 3715
+    },
+    {
+      "path": "skills/baynex-dev/references/principles.md",
+      "sha256": "78e5d83d501d0ba5671a77de97290a5ebf4d2ba0bfb4d68ff4122bd024b39b1e",
+      "bytes": 6004
+    },
+    {
+      "path": "skills/baynex-dev/SKILL.md",
+      "sha256": "1f2e2fb3def8a864c2ef62843d20bddb90db4c0c8022ba8ded1bf46a60cf788d",
+      "bytes": 4032
+    },
+    {
+      "path": "skills/baynex-dev/UPSTREAM.md",
+      "sha256": "016e64636f7ea685c4afc5ad175db3fd9a9c2322c53d05f598fcc19f746a2972",
+      "bytes": 1611
+    }
+  ]
+}

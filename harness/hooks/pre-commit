@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+gate="$repo_root/.baynex/harness/scripts/quality-gate.mjs"
+
+if [ ! -f "$gate" ]; then
+  echo "baynex-harness: missing $gate" >&2
+  exit 1
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "baynex-harness: node is required for minimal quality-gate" >&2
+  exit 1
+fi
+
+exec node "$gate" --target "$repo_root" --staged

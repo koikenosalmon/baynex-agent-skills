@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 
-import { readdir, readFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runQualityGate } from '../harness/scripts/quality-gate.mjs';
 
 const root = new URL('../', import.meta.url);
 const skillsRoot = new URL('../skills/', import.meta.url);
@@ -11,7 +13,43 @@ const expectedSkills = new Set([
   'baynex-update-specifications',
   'baynex-manage-ui-definitions',
   'baynex-app-distribution-setup',
+  'baynex-dev',
 ]);
+
+const FORBIDDEN_PUBLIC_LEAK_PATTERNS = [
+  { rule: 'slack_channel_id', regex: /\b[CG]0[0-9A-Z]{8,10}\b/ },
+  { rule: 'non_example_email', regex: /\b[A-Za-z0-9._%+-]+@(?!example\.(?:com|org|net|invalid)\b|users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/ },
+  { rule: 'local_machine_path', regex: /(?:^|[\s"'`(])(?:\/Users\/[A-Za-z0-9._-]+|\/home\/[A-Za-z0-9._-]+|\/Volumes\/[^/\s"'`]+|[A-Za-z]:\\Users\\)/ },
+  { rule: 'private_repo_or_env', regex: /\bpreview\.baynex\.jp\b|\bapps\/baynex_(?:mobile|app)\b|\bwrangler\.jsonc\b|\bkoikenosalmon\/baynex(?![-_])/i },
+];
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+async function listFilesRecursive(dir, prefix = '') {
+  const current = prefix ? join(dir, prefix) : dir;
+  const entries = await readdir(current, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    assert(!entry.isSymbolicLink(), `symlink not allowed: ${prefix ? `${prefix}/${entry.name}` : entry.name}`);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      files.push(...(await listFilesRecursive(dir, rel)));
+    } else if (entry.isFile()) {
+      files.push(rel);
+    }
+  }
+  return files.sort();
+}
+
+function extractLocalMarkdownLinks(text) {
+  const links = [];
+  for (const match of text.matchAll(/\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    const target = match[1].split('#')[0];
+    if (!target || /^(https?:|mailto:|baynex:)/i.test(target)) continue;
+    links.push(target);
+  }
+  return links;
+}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -100,6 +138,141 @@ export async function validateKitLayout(kitRoot = new URL('../app-distribution/'
     for (const name of declared) assert(crossOwner.includes(`${name}: \${{ secrets.${name} }}`), `${file}: cross-owner template must pass ${name}`);
   }
 }
+export async function validateCommonHarnessLayout(repoRoot = root) {
+  const baseDir = fileURLToPath(repoRoot);
+  const requiredHarnessFiles = [
+    'harness/COMMON_HARNESS.md',
+    'harness/CODE_STANDARDS_COMMON.md',
+    'harness/README.md',
+    'harness/hooks/pre-commit',
+    'harness/scripts/baynex-harness.mjs',
+    'harness/scripts/quality-gate.mjs',
+    'harness/scripts/select-pr-review.mjs',
+    'harness/templates/caller-decisions-pr-review.yml',
+    'harness/templates/caller-decisions-pr-review-cross-owner.yml',
+    'harness/templates/review-lint.minimal.json',
+    'review-lint/package.json',
+    'review-lint/npm-shrinkwrap.json',
+    'review-lint/README.md',
+    'review-lint/bin/pr-review.mjs',
+    'review-lint/bin/review-lint.mjs',
+    'review-lint/lib/pr-context-request.mjs',
+    'review-lint/lib/gemini-pr-live.mjs',
+    'review-lint/schemas/decisions-request.schema.json',
+    'review-lint/schemas/decisions-response.schema.json',
+    '.github/workflows/decisions-pr-review.yml',
+    'harness-export-manifest.json',
+  ];
+  for (const rel of requiredHarnessFiles) {
+    const content = await readFile(join(baseDir, rel));
+    assert(content.byteLength > 0, `${rel}: empty or missing common harness file`);
+  }
+
+  // Top-level skills/baynex-dev/ and harness/skills/baynex-dev/ must remain identical.
+  const topSkillFiles = await listFilesRecursive(join(baseDir, 'skills/baynex-dev'));
+  const harnessSkillFiles = await listFilesRecursive(join(baseDir, 'harness/skills/baynex-dev'));
+  assert(
+    topSkillFiles.join('\n') === harnessSkillFiles.join('\n'),
+    'baynex-dev: skills/baynex-dev and harness/skills/baynex-dev file lists diverged',
+  );
+  for (const rel of topSkillFiles) {
+    const a = await readFile(join(baseDir, 'skills/baynex-dev', rel));
+    const b = await readFile(join(baseDir, 'harness/skills/baynex-dev', rel));
+    assert(a.equals(b), `baynex-dev: content drift between skills/baynex-dev/${rel} and harness/skills/baynex-dev/${rel}`);
+  }
+
+  // Validate reusable Decisions PR review workflow and caller templates.
+  const workflow = await readFile(join(baseDir, '.github/workflows/decisions-pr-review.yml'), 'utf8');
+  assert(workflow.includes('workflow_call:'), 'decisions-pr-review.yml: workflow_call trigger missing');
+  assert(workflow.includes('kit-repository:'), 'decisions-pr-review.yml: kit-repository input missing');
+  assert(
+    workflow.includes('default: koikenosalmon/baynex-agent-skills'),
+    'decisions-pr-review.yml: kit-repository must default to koikenosalmon/baynex-agent-skills',
+  );
+  assert(workflow.includes('kit-ref:'), 'decisions-pr-review.yml: kit-ref input missing');
+  assert(
+    workflow.includes('review-kit/harness/scripts/select-pr-review.mjs')
+      && workflow.includes('review-kit/review-lint')
+      && workflow.includes('review-kit/review-lint/bin/pr-review.mjs'),
+    'decisions-pr-review.yml: expected review-kit paths missing',
+  );
+  for (const refPath of ['harness/scripts/select-pr-review.mjs', 'review-lint/package.json', 'review-lint/bin/pr-review.mjs']) {
+    const info = await stat(join(baseDir, refPath)).catch(() => null);
+    assert(info?.isFile(), `decisions-pr-review.yml: referenced file missing: ${refPath}`);
+  }
+  const referencedSecrets = [...new Set([...workflow.matchAll(/\bsecrets\.([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]))].sort();
+  const declaredSecrets = [...workflow.matchAll(/^ {6}([A-Z][A-Z0-9_]*):\n {8}required: false$/gm)].map((m) => m[1]).sort();
+  assert(
+    referencedSecrets.length > 0 && referencedSecrets.join(',') === declaredSecrets.join(','),
+    `decisions-pr-review.yml: declared secrets [${declaredSecrets.join(',')}] must equal referenced secrets [${referencedSecrets.join(',')}]`,
+  );
+
+  const callerSame = await readFile(join(baseDir, 'harness/templates/caller-decisions-pr-review.yml'), 'utf8');
+  const callerCross = await readFile(join(baseDir, 'harness/templates/caller-decisions-pr-review-cross-owner.yml'), 'utf8');
+  for (const [label, tpl] of [['caller-decisions-pr-review.yml', callerSame], ['caller-decisions-pr-review-cross-owner.yml', callerCross]]) {
+    assert(
+      tpl.includes('uses: koikenosalmon/baynex-agent-skills/.github/workflows/decisions-pr-review.yml@'),
+      `${label}: must reference koikenosalmon/baynex-agent-skills/.github/workflows/decisions-pr-review.yml`,
+    );
+    assert(
+      tpl.includes('kit-repository: koikenosalmon/baynex-agent-skills'),
+      `${label}: must pass kit-repository: koikenosalmon/baynex-agent-skills`,
+    );
+    assert(!tpl.includes('<kit-owner>'), `${label}: unresolved <kit-owner> placeholder`);
+  }
+  assert(callerSame.includes('secrets: inherit'), 'caller-decisions-pr-review.yml: must use secrets: inherit');
+  assert(!callerCross.includes('secrets: inherit'), 'caller-decisions-pr-review-cross-owner.yml: must not use secrets: inherit');
+  for (const secretName of declaredSecrets) {
+    assert(
+      callerCross.includes(`${secretName}: \${{ secrets.${secretName} }}`),
+      `caller-decisions-pr-review-cross-owner.yml: must explicitly pass ${secretName}`,
+    );
+  }
+
+  // Validate harness-export-manifest.json integrity.
+  const manifest = JSON.parse(await readFile(join(baseDir, 'harness-export-manifest.json'), 'utf8'));
+  assert(manifest.schemaVersion === 1 && Array.isArray(manifest.files) && manifest.files.length > 0, 'harness-export-manifest.json: invalid schema');
+  assert(manifest.kitRepository === 'koikenosalmon/baynex-agent-skills', 'harness-export-manifest.json: kitRepository mismatch');
+  for (const entry of manifest.files) {
+    const bytes = await readFile(join(baseDir, entry.path));
+    assert(sha256(bytes) === entry.sha256 && bytes.byteLength === entry.bytes, `harness-export-manifest.json: digest mismatch for ${entry.path}`);
+  }
+
+  // Validate markdown links, minimal quality-gate, and public-repo leakage rules across exported harness assets.
+  const scanFiles = [
+    ...(await listFilesRecursive(join(baseDir, 'harness'))).map((rel) => `harness/${rel}`),
+    ...(await listFilesRecursive(join(baseDir, 'skills/baynex-dev'))).map((rel) => `skills/baynex-dev/${rel}`),
+    ...(await listFilesRecursive(join(baseDir, 'review-lint'))).map((rel) => `review-lint/${rel}`),
+    '.github/workflows/decisions-pr-review.yml',
+    'harness-export-manifest.json',
+  ];
+  for (const rel of scanFiles) {
+    const abs = join(baseDir, rel);
+    const bytes = await readFile(abs);
+    assert(!bytes.includes(0), `${rel}: contains NUL byte`);
+    const text = bytes.toString('utf8');
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      for (const { rule, regex } of FORBIDDEN_PUBLIC_LEAK_PATTERNS) {
+        assert(!regex.test(lines[i]), `${rel}:${i + 1}: public leak detected (${rule})`);
+      }
+    }
+    if (rel.endsWith('.md')) {
+      for (const link of extractLocalMarkdownLinks(text)) {
+        const resolved = resolve(dirname(abs), link);
+        const info = await stat(resolved).catch(() => null);
+        assert(Boolean(info), `${rel}: broken local markdown link (${link})`);
+      }
+    }
+  }
+
+  for (const dir of ['harness', 'review-lint']) {
+    const gate = await runQualityGate({ target: join(baseDir, dir), staged: false });
+    assert(gate.ok, `${dir}: quality-gate failed: ${JSON.stringify(gate.failures)}`);
+  }
+}
+
 await validateKitLayout();
+await validateCommonHarnessLayout();
 
 process.stdout.write('Distribution validation passed.\n');

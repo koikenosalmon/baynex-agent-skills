@@ -1,0 +1,210 @@
+name: Decisions code diff review (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      kit-repository:
+        description: Public repository providing harness/scripts/select-pr-review.mjs and review-lint
+        required: false
+        default: koikenosalmon/baynex-agent-skills
+        type: string
+      kit-ref:
+        description: Immutable tag, branch, or commit SHA of the kit repository
+        required: false
+        default: main
+        type: string
+      base-branch:
+        description: Trusted default/base branch name of the caller repository
+        required: false
+        default: main
+        type: string
+      pr-number:
+        description: Optional same-repository PR number to review or retry
+        required: false
+        default: ''
+        type: string
+      diagnose-evidence:
+        description: Inspect missing evidence for one PR without publishing a commit status
+        required: false
+        default: false
+        type: boolean
+      provider:
+        description: Decisions review provider (gemini or openai)
+        required: false
+        default: gemini
+        type: string
+      runs-on:
+        description: Runner label for the review job
+        required: false
+        default: ubuntu-24.04
+        type: string
+    secrets:
+      BAYNEX_GEMINI_API_KEY:
+        required: false
+      BAYNEX_OPENAI_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: decisions-pr-review-${{ github.repository }}-${{ inputs.base-branch }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    name: ${{ inputs.diagnose-evidence && 'Review evidence diagnostic' || 'Decisions code diff review' }}
+    if: github.ref == format('refs/heads/{0}', inputs.base-branch) && github.run_attempt == '1'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    steps:
+      - name: Validate options
+        if: inputs.diagnose-evidence && inputs.pr-number == ''
+        run: |
+          echo 'diagnose-evidence requires pr-number' >&2
+          exit 2
+
+      - name: Checkout caller repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: target-repo
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout review kit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ inputs.kit-repository }}
+          ref: ${{ inputs.kit-ref }}
+          path: review-kit
+          persist-credentials: false
+
+      - name: Select a PR for review from trusted base branch
+        id: select
+        working-directory: target-repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+          REVIEW_BASE_BRANCH: ${{ inputs.base-branch }}
+          PR_CONTEXT_FILE: ${{ runner.temp }}/baynex-pr-review-context.json
+        run: node "$GITHUB_WORKSPACE/review-kit/harness/scripts/select-pr-review.mjs"
+
+      - name: Require an eligible PR for diagnostics
+        if: inputs.diagnose-evidence && steps.select.outputs.head == ''
+        run: |
+          echo 'No eligible PR head for evidence diagnostics' >&2
+          exit 2
+
+      - name: Fetch the selected PR as data and verify its head
+        if: steps.select.outputs.head != ''
+        working-directory: target-repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.select.outputs.head }}
+          PR_NUMBER: ${{ steps.select.outputs.number }}
+        run: |
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.select.outputs.head != ''
+        with:
+          node-version: '22'
+
+      - name: Install review-lint dependencies without lifecycle scripts
+        if: steps.select.outputs.head != ''
+        run: npm ci --prefix "$GITHUB_WORKSPACE/review-kit/review-lint" --ignore-scripts --no-audit --no-fund
+
+      - name: Reserve the review for this head
+        id: reserve
+        if: steps.select.outputs.head != '' && !inputs.diagnose-evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.select.outputs.head }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent \
+            -f context='Decisions code diff review' -f state=pending \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Review the base-to-head patch
+        id: evaluate
+        if: steps.select.outputs.head != '' && !inputs.diagnose-evidence
+        working-directory: target-repo
+        env:
+          BASE_SHA: ${{ steps.select.outputs.base }}
+          HEAD_SHA: ${{ steps.select.outputs.head }}
+          PR_NUMBER: ${{ steps.select.outputs.number }}
+          PR_CONTEXT_FILE: ${{ runner.temp }}/baynex-pr-review-context.json
+          DECISIONS_REVIEW_PROVIDER: ${{ inputs.provider }}
+          DECISIONS_STATE_DIR: ${{ runner.temp }}/gemini-decisions-state
+          GEMINI_API_KEY: ${{ secrets.BAYNEX_GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.BAYNEX_OPENAI_API_KEY }}
+        run: |
+          set +e
+          receipt=$(mktemp "${RUNNER_TEMP:-/tmp}/decisions-pr-result.XXXXXX")
+          node "$GITHUB_WORKSPACE/review-kit/review-lint/bin/pr-review.mjs" > "$receipt"
+          result=$?
+          if [ -s "$receipt" ]; then
+            cat "$receipt"
+            evaluation=$(jq -r '.evaluation // "none"' "$receipt" 2>/dev/null || echo none)
+            provider=$(jq -r '.provider // "unknown"' "$receipt" 2>/dev/null || echo unknown)
+          else
+            evaluation=none
+            provider=unknown
+          fi
+          rm -f -- "$receipt"
+          case "$result" in
+            0) state=success ;;
+            1) state=failure ;;
+            *) state=error ;;
+          esac
+          description=''
+          case "$evaluation" in
+            fixture) state=error; description='Synthetic fixture observation' ;;
+            provider)
+              if [ "$provider" = gemini-decisions ]; then
+                description='Gemini Decisions review'
+              else
+                description='Decisions code diff review'
+              fi
+              ;;
+            *) state=error ;;
+          esac
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [ -n "$description" ]; then
+            echo "description=$description" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$result"
+
+      - name: Publish the result on the reviewed commit
+        if: always() && steps.reserve.outcome == 'success' && !inputs.diagnose-evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.select.outputs.head }}
+          STATE: ${{ steps.evaluate.outputs.state || 'error' }}
+          DESCRIPTION: ${{ steps.evaluate.outputs.description || (steps.evaluate.outputs.state == 'error' && 'No verified evaluation' || 'Decisions code diff review') }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent \
+            -f context='Decisions code diff review' -f state="$STATE" -f description="$DESCRIPTION" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Diagnose missing review evidence
+        if: inputs.diagnose-evidence && steps.select.outputs.head != ''
+        working-directory: target-repo
+        env:
+          BASE_SHA: ${{ steps.select.outputs.base }}
+          HEAD_SHA: ${{ steps.select.outputs.head }}
+          PR_CONTEXT_FILE: ${{ runner.temp }}/baynex-pr-review-context.json
+          OPENAI_API_KEY: ${{ secrets.BAYNEX_OPENAI_API_KEY }}
+        run: node "$GITHUB_WORKSPACE/review-kit/review-lint/bin/pr-review.mjs" --diagnose-evidence
+
+      - name: Remove local contract selection
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/baynex-pr-review-context.json" "$RUNNER_TEMP/gemini-decisions-state"

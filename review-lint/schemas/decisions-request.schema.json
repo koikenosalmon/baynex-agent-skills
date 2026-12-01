@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Pinned emitted subset of POST /v1/decisions, 2026-11-06",
+  "description": "Derived from the official create reference. This CLI deliberately emits text-only choice questions; the API also supports predicate/score and other input parts.",
+  "type": "object", "additionalProperties": false,
+  "required": ["model", "input", "questions", "prompt_cache_key", "prompt_cache_options"],
+  "properties": {
+    "model": { "const": "gpt-6-luna" },
+    "input": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["role", "content"], "properties": {
+      "role": { "enum": ["system", "developer", "user"] },
+      "content": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["type", "text"], "properties": {
+        "type": { "const": "input_text" }, "text": { "type": "string" },
+        "prompt_cache_breakpoint": { "type": "object", "additionalProperties": false, "required": ["mode"], "properties": { "mode": { "const": "explicit" } } }
+      } } }
+    } } },
+    "questions": { "type": "array", "minItems": 1, "maxItems": 400, "items": { "type": "object", "additionalProperties": false, "required": ["type", "name", "instructions", "choices"], "properties": {
+      "type": { "const": "choice" }, "name": { "type": "string" }, "instructions": { "type": "string" },
+      "choices": { "type": "array", "minItems": 2, "maxItems": 255, "items": { "type": "object", "additionalProperties": false, "required": ["value"], "properties": { "value": { "type": "string" }, "description": { "type": "string" } } } }
+    } } },
+    "prompt_cache_key": { "type": "string", "maxLength": 64 },
+    "prompt_cache_options": { "type": "object", "additionalProperties": false, "required": ["mode", "ttl"], "properties": { "mode": { "const": "explicit" }, "ttl": { "const": "30m" } } }
+  }
+}

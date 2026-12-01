@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Review lint project policy v1",
+  "type": "object", "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "project": { "type": "string", "maxLength": 100 },
+    "model": { "const": "gpt-6-luna" },
+    "include": { "$ref": "#/definitions/globs" },
+    "exclude": { "$ref": "#/definitions/globs" },
+    "includeUntracked": { "$ref": "#/definitions/globs" },
+    "architectureDocs": { "type": "array", "items": { "type": "string" }, "maxItems": 30 },
+    "contextFiles": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
+    "prReferencedContracts": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
+    "prContextPaths": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "maxItems": 100, "uniqueItems": true },
+    "conventions": { "type": "array", "items": { "type": "string", "maxLength": 5000 }, "maxItems": 100 },
+    "layers": { "type": "array", "maxItems": 30, "items": { "type": "object", "additionalProperties": false, "required": ["name", "files", "allowImports"], "properties": { "name": { "type": "string" }, "files": { "$ref": "#/definitions/globs" }, "allowImports": { "$ref": "#/definitions/globs" } } } },
+    "exceptions": { "type": "array", "maxItems": 100, "items": { "type": "object", "additionalProperties": false, "required": ["files", "rules", "reason"], "properties": { "files": { "$ref": "#/definitions/globs" }, "rules": { "type": "array", "items": { "type": "string" } }, "reason": { "type": "string", "minLength": 1 } } } },
+    "rules": { "type": "array", "uniqueItems": true, "items": { "enum": ["naming", "comments-tests", "responsibility", "dependency-dip", "contract-lsp", "interface-isp", "extension-ocp", "domain-model", "comment-value", "error-handling"] } },
+    "confidenceThreshold": { "type": "number", "minimum": 0.5, "maximum": 1 },
+    "limits": { "type": "object", "additionalProperties": false, "properties": {
+      "maxFileBytes": { "type": "integer", "minimum": 100, "maximum": 5000000 },
+      "maxUnitBytes": { "type": "integer", "minimum": 100, "maximum": 200000 },
+      "maxContextBytes": { "type": "integer", "minimum": 100, "maximum": 500000 },
+      "maxRequestBytes": { "type": "integer", "minimum": 2000, "maximum": 2000000 },
+      "maxRequests": { "type": "integer", "minimum": 0, "maximum": 10000 },
+      "maxQuestionsPerRequest": { "type": "integer", "minimum": 1, "maximum": 400 },
+      "maxInputTokens": { "type": "integer", "minimum": 0 },
+      "maxCostUsd": { "type": "number", "minimum": 0 },
+      "concurrency": { "const": 1 },
+      "timeoutMs": { "type": "integer", "minimum": 10, "maximum": 300000 }
+    } },
+    "pricing": { "type": "object", "additionalProperties": false, "required": ["inputPerMillion", "cacheReadPerMillion", "cacheWritePerMillion"], "properties": {
+      "inputPerMillion": { "type": "number", "minimum": 0 },
+      "cacheReadPerMillion": { "type": "number", "minimum": 0 },
+      "cacheWritePerMillion": { "type": "number", "minimum": 0 },
+      "multiplier": { "type": "number", "minimum": 1 },
+      "source": { "type": "string" }
+    } }
+  },
+  "required": ["version"],
+  "definitions": { "globs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 100 } }
+}
