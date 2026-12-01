@@ -164,6 +164,45 @@ export function validateOpsManifest(raw) {
   if (raw.security && raw.security.status !== 'not_applicable' && raw.security.rateLimiting !== true) {
     warnings.push({ kind: 'rate_limiting_unconfigured', file: OPS_MANIFEST_PATH, detail: 'configure_rate_limiting' });
   }
+  if (raw.qualityGate !== undefined) {
+    if (!raw.qualityGate || typeof raw.qualityGate !== 'object' || Array.isArray(raw.qualityGate)) {
+      errors.push({ kind: 'invalid_ops_manifest', file: OPS_MANIFEST_PATH, detail: 'invalid_section:qualityGate' });
+    } else {
+      if (
+        raw.qualityGate.ignorePaths !== undefined &&
+        (!Array.isArray(raw.qualityGate.ignorePaths) ||
+          !raw.qualityGate.ignorePaths.every((p) => typeof p === 'string' && Boolean(p.trim())))
+      ) {
+        errors.push({
+          kind: 'invalid_ops_manifest',
+          file: OPS_MANIFEST_PATH,
+          detail: 'qualityGate_ignorePaths_must_be_string_array',
+        });
+      }
+      if (raw.qualityGate.ignoreRules !== undefined) {
+        const validRules =
+          Array.isArray(raw.qualityGate.ignoreRules) &&
+          raw.qualityGate.ignoreRules.every((entry) => {
+            if (typeof entry === 'string') return Boolean(entry.trim());
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+            const hasPath = entry.path === undefined || (typeof entry.path === 'string' && Boolean(entry.path.trim()));
+            const hasRule = typeof entry.rule === 'string' && Boolean(entry.rule.trim());
+            const hasRules =
+              Array.isArray(entry.rules) &&
+              entry.rules.length > 0 &&
+              entry.rules.every((r) => typeof r === 'string' && Boolean(r.trim()));
+            return hasPath && (hasRule || hasRules);
+          });
+        if (!validRules) {
+          errors.push({
+            kind: 'invalid_ops_manifest',
+            file: OPS_MANIFEST_PATH,
+            detail: 'qualityGate_ignoreRules_invalid',
+          });
+        }
+      }
+    }
+  }
   return { ok: errors.length === 0, errors, warnings };
 }
 

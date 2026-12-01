@@ -189,6 +189,16 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
   const reviewLayersText = await readFile(join(baseDir, 'review-lint/lib/review-layers.mjs'), 'utf8');
   assert(reviewLayersText.includes("'operations'"), 'review-lint/lib/review-layers.mjs: missing operations review layer');
 
+  const opsHealthWf = await readFile(join(baseDir, 'harness/templates/ops/ops-health-check.yml'), 'utf8');
+  assert(
+    !/^\s*if:.*\bsecrets\./m.test(opsHealthWf),
+    'harness/templates/ops/ops-health-check.yml: must not reference secrets context in step if expression',
+  );
+  assert(
+    opsHealthWf.includes('quality-gate.mjs --base "origin/${{ github.base_ref }}"'),
+    'harness/templates/ops/ops-health-check.yml: must run quality-gate.mjs --base on pull_request',
+  );
+
   // Top-level skills/baynex-dev/ and harness/skills/baynex-dev/ must remain identical.
   const topSkillFiles = await listFilesRecursive(join(baseDir, 'skills/baynex-dev'));
   const harnessSkillFiles = await listFilesRecursive(join(baseDir, 'harness/skills/baynex-dev'));

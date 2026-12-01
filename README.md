@@ -101,7 +101,7 @@ node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs sync --target .
 
 # ハーネス整合・最小品質ゲート・運用安全性チェックの確認
 node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs check --target .
-node .baynex/harness/scripts/quality-gate.mjs
+node .baynex/harness/scripts/quality-gate.mjs --base origin/main
 node .baynex/harness/scripts/ops-check.mjs --base origin/main
 ```
 

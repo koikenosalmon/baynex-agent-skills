@@ -29,7 +29,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Run minimal hard-boundary quality gate (PR diff)
+        if: github.event_name == 'pull_request'
+        run: node .baynex/harness/scripts/quality-gate.mjs --base "origin/${{ github.base_ref }}"
       - name: Run minimal hard-boundary quality gate
+        if: github.event_name != 'pull_request'
         run: node .baynex/harness/scripts/quality-gate.mjs
       - name: Run PR operational safety check (migrations, rules, manifest)
         if: github.event_name == 'pull_request'

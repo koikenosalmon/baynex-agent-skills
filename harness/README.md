@@ -64,11 +64,14 @@ node /path/to/harness/scripts/baynex-harness.mjs check --target /path/to/your-pr
 # 最小品質ゲートだけを実行（対象リポジトリ内で単体実行可能）
 node .baynex/harness/scripts/quality-gate.mjs
 node .baynex/harness/scripts/quality-gate.mjs --staged
+node .baynex/harness/scripts/quality-gate.mjs --base origin/main
 
 # 運用自動化マニフェストの初期化と PR 差分/全体チェック
 node /path/to/harness/scripts/baynex-harness.mjs ops-init --target /path/to/your-project --stack cloudflare-d1
 node .baynex/harness/scripts/ops-check.mjs --base origin/main
 ```
+
+プロジェクト固有の正当な例外パス（レガシーディレクトリやコメント不可の JSON 等）は `.baynex/ops-automation.json` の `qualityGate.ignorePaths` / `qualityGate.ignoreRules` で宣言できます。
 
 ### 4. 任意の軽量 Git pre-commit hook の導入
 

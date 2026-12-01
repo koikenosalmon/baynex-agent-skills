@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { runQualityGate } from './quality-gate.mjs';
 import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 
-export const HARNESS_VERSION = '1.1.0';
+export const HARNESS_VERSION = '1.1.1';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
@@ -609,7 +609,7 @@ async function main(argv) {
       '  baynex-harness init --target <dir> [--project-name <name>] [--project-id <id>] [--document-id <id>] [--repository-id <id>] [--baynex-url <url>] [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--no-decisions-review] [--targets both|codex|claude] [--stack cloudflare-d1|firebase-firestore|sql-backend] [--install-hooks]',
       '  baynex-harness sync --target <dir> [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--update-workflow] [--targets both|codex|claude]',
       '  baynex-harness check --target <dir> [--source <harness-dir>] [--skip-quality-gate] [--skip-ops-check]',
-      '  baynex-harness quality-gate --target <dir> [--staged] [--json]',
+      '  baynex-harness quality-gate --target <dir> [--staged] [--base <git-ref>] [--json]',
       '  baynex-harness ops-init --target <dir> [--stack cloudflare-d1|firebase-firestore|sql-backend] [--service <name>] [--force]',
       '  baynex-harness ops-check --target <dir> [--staged] [--base <git-ref>] [--json]',
       '  baynex-harness install-hooks --target <dir> [--force]',
@@ -660,7 +660,11 @@ async function main(argv) {
     return;
   }
   if (command === 'quality-gate') {
-    const result = await runQualityGate({ target, staged: Boolean(opts.staged) });
+    const result = await runQualityGate({
+      target,
+      staged: Boolean(opts.staged),
+      base: opts.base || null,
+    });
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
     return;
