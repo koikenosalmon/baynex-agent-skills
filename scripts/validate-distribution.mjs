@@ -146,6 +146,7 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/CODE_STANDARDS_COMMON.md',
     'harness/OPS_AUTOMATION_BLUEPRINT.md',
     'harness/OPERATIONS_STANDARD.md',
+    'harness/CLOUD_COST_STANDARD.md',
     'harness/README.md',
     'harness/hooks/pre-commit',
     'harness/scripts/baynex-harness.mjs',
@@ -188,6 +189,15 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
   }
   const reviewLayersText = await readFile(join(baseDir, 'review-lint/lib/review-layers.mjs'), 'utf8');
   assert(reviewLayersText.includes("'operations'"), 'review-lint/lib/review-layers.mjs: missing operations review layer');
+  assert(
+    reviewLayersText.includes("'presentation'") && reviewLayersText.includes('touch target') && reviewLayersText.includes('accessible names'),
+    'review-lint/lib/review-layers.mjs: missing presentation UX review guidance',
+  );
+  const reviewRulesText = await readFile(join(baseDir, 'review-lint/lib/rules.mjs'), 'utf8');
+  assert(
+    /export const RUBRIC_VERSION = '2\.3\.0';/.test(reviewRulesText),
+    'review-lint/lib/rules.mjs: expected RUBRIC_VERSION 2.3.0',
+  );
 
   const opsHealthWf = await readFile(join(baseDir, 'harness/templates/ops/ops-health-check.yml'), 'utf8');
   assert(
@@ -210,6 +220,35 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     const a = await readFile(join(baseDir, 'skills/baynex-dev', rel));
     const b = await readFile(join(baseDir, 'harness/skills/baynex-dev', rel));
     assert(a.equals(b), `baynex-dev: content drift between skills/baynex-dev/${rel} and harness/skills/baynex-dev/${rel}`);
+  }
+
+  // Validate UI/UX self-review subset assets, search.py executable bit, and absence of design-system generators.
+  const requiredUiReviewAssets = [
+    'LICENSE-ui-ux-pro-max.txt',
+    'playbooks/ui-self-review.md',
+    'ui-review/scripts/core.py',
+    'ui-review/scripts/search.py',
+    'ui-review/data/ux-guidelines.csv',
+  ];
+  const forbiddenDesignSystemAssets = [
+    'ui-review/scripts/design_system.py',
+    'ui-review/scripts/preview.py',
+    'ui-review/data/styles.csv',
+    'ui-review/data/google-fonts.csv',
+  ];
+  for (const skillBase of ['skills/baynex-dev', 'harness/skills/baynex-dev']) {
+    for (const rel of requiredUiReviewAssets) {
+      const abs = join(baseDir, skillBase, rel);
+      const info = await stat(abs).catch(() => null);
+      assert(info?.isFile(), `${skillBase}/${rel}: missing required UI review asset`);
+      if (rel === 'ui-review/scripts/search.py') {
+        assert((info.mode & 0o111) !== 0, `${skillBase}/${rel}: search.py must be executable (0755)`);
+      }
+    }
+    for (const rel of forbiddenDesignSystemAssets) {
+      const info = await stat(join(baseDir, skillBase, rel)).catch(() => null);
+      assert(!info, `${skillBase}/${rel}: forbidden design-system generator asset must not be distributed`);
+    }
   }
 
   // Validate reusable Decisions PR review workflow and caller templates.

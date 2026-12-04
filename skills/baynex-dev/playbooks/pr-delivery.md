@@ -7,10 +7,11 @@
 1. **コミット前の最終チェック（ローカル実測）**
    - `git status` と `git diff` を確認し、意図しない差分・一時ファイル・秘密情報がないことを確かめる。
    - 変更範囲の focused test・最小品質ゲート（`node .baynex/harness/scripts/quality-gate.mjs`）・対象プロジェクト固有の検査を実行する。
+   - **UI / 画面ファイルに変更がある場合のみ**: [ui-self-review.md](ui-self-review.md) に沿って専門家セルフレビューを実施し、`Blocker` / `High` を修正・再確認する（非 UI 変更時はスキップ）。
 2. **小さく意味の通る単位で commit・push する。**
    - ブランチ名やコミット規約は対象リポジトリの `AGENTS.md` に従う。
 3. **PR を作成する。**
-   - 本文は短く事実ベース: `## 目的 / 変更`、`## 検証（実測）`、`## 残件・注意点`（あれば）。
+   - 本文は短く事実ベース: `## 目的 / 変更`、`## 検証（実測）`、`## UI/UX セルフレビュー要点`（UI 差分時のみ、`Medium`/`Nit` の採用・見送り要点を含む）、`## 残件・注意点`（あれば）。
    - Decisions PR 差分レビューで追加の契約資料を参照させる場合は、`## Decisions review context` 節に許可パスを箇条書きで添える。
 4. **必須 CI と判断AI/レビューを監視し、緑になるまで直し切る。**
    - `gh pr checks <pr> --watch` や `gh pr view <pr> --json statusCheckRollup,reviewDecision,mergeable` で状態を確認する。

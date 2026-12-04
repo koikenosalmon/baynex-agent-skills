@@ -4,6 +4,8 @@ import { sensitiveText } from './safety.mjs';
 import { atomicJSON, bytes, canonical, hash, readJSON } from './util.mjs';
 
 export const decisionModel = 'gemini-decision-1';
+export const DEFAULT_GEMINI_MAX_INPUT_BYTES = 256_000;
+export const DEFAULT_GEMINI_MAX_USD = 0.25;
 const unitPrice = 0.1 / 1_000_000;
 const validScope = ['project', 'purpose', 'grant', 'handling', 'rubric'];
 const unknown = (item, reason) => ({
@@ -325,8 +327,8 @@ export async function runDecisions({
   if (
     !Number.isSafeInteger(maxInputBytes) ||
     !Number.isFinite(maxUsd) ||
-    plan.cost > Math.min(maxUsd, 0.04) ||
-    plan.bytes > Math.min(maxInputBytes, 128000) ||
+    plan.cost > Math.min(maxUsd, DEFAULT_GEMINI_MAX_USD) ||
+    plan.bytes > Math.min(maxInputBytes, DEFAULT_GEMINI_MAX_INPUT_BYTES) ||
     Object.keys(plan.body.questions).length > 1000
   )
     return unavailable('budget_exceeded');

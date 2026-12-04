@@ -78,7 +78,7 @@
   - 4xx の通常バリデーションエラーはアラート対象外とし、5xx・未処理例外・ジョブ失敗・認証/認可異常スパイクに絞る。
   - 性能劣化（p95 予算超過など）は単発スパイクで鳴らさず、最小標本数と連続超過条件を満たした場合のみ通知する。
 - **死活・外形監視**: すべてのバックエンドは軽量な `/healthz`（プロセス死活）または `/readyz`（主要依存疎通）を提供し、定期外形プローブ（例: [templates/ops/ops-health-check.yml](templates/ops/ops-health-check.yml)）で連続失敗時に通知する。
-- **コスト急増アラート**: クラウド課金（Cloudflare / GCP / AWS / LLM API）に日次・月次予算閾値（例: 50% / 80% / 100% 予測）と、アプリ側のクエリ予算・バッチ上限（D1 クエリ数上限、LLM 月次上限等）を設定する。
+- **コスト急増アラート**: クラウド課金（Cloudflare / GCP / AWS / LLM API）に日次・月次予算閾値（無料枠消化率 70% 警告 / 100% 超過・日次 1.5 倍スパイク等）と、アプリ側のクエリ予算・バッチ上限（D1 クエリ数上限、LLM 月次上限等）を設定する。D1 / R2 / Durable Objects / Workers の具体的な設計原則と監視閾値は [CLOUD_COST_STANDARD.md](CLOUD_COST_STANDARD.md) を参照する。
 
 ### 3.3 AI 一次調査の導線とランブック
 アラート通知には、人間または AI エージェントが即座に一次調査を開始できる最小コンテキスト（`service`, `env`, `operation`, `errorCode`, `release`, `firstSeenAt`, `occurrences`, ランブックパス）を含めます。標準ランブックひな形は [templates/ops/runbook-incident.md](templates/ops/runbook-incident.md) を使用します。

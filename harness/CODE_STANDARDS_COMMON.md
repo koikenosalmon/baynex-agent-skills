@@ -19,6 +19,7 @@
 - **モジュールサイズ（目安・CI ハードゲートなし）**: 400 行前後を目安とし、責務が肥大化したり判断AIから指摘されたタイミングで分割する。行数超過だけで CI や commit を落とさない。
 - **最小ハード境界（機械強制）**: JS/MJS/CJS の構文検証、ソース内 NUL バイト禁止、秘密情報・鍵ファイル誤混入防止、無注釈の破壊的 DB 操作・全開放セキュリティルール拒否（`.baynex/harness/scripts/quality-gate.mjs` / `ops-check.mjs`）。言語固有のコンパイル/型検査（例: `tsc`, `dart analyze`, `pytest`）は各プロジェクトの既存 CI に従う。
 - **運用標準（Migrate / Seed / Observe / Secure / Release）**: スキーマ変更は Expand-Contract、シードは冪等な合成データ専用、ログは構造化 JSON（秘密値・生 PII マスク）、特権操作は監査ログ記録を基本とし、細かな改善は `ops-check` の警告と判断AIレビューで継続修正する（詳細: [OPERATIONS_STANDARD.md](OPERATIONS_STANDARD.md)）。
+- **クラウドコスト設計（D1 / R2 / DO / Workers）**: リクエスト毎の無条件バッチ・フルスキャン・`sqlite_master` 反復走査・Cron の無限更新ループ・R2 高頻度オブジェクトの未キャッシュ取得・高読取バケットへの IA 誤用を避ける。CI ハード失敗にはせず、判断AIレビューと定期コスト監査で継続改善する（詳細: [CLOUD_COST_STANDARD.md](CLOUD_COST_STANDARD.md)）。
 
 ## State, data contracts, and error handling
 

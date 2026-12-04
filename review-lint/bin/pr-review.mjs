@@ -28,7 +28,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
     { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy },
     { createTransport, validateResponse }, , { reviewGeminiPlan }, , { git }, { stablePrefix },
     { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
-    { MAX_REQUEST_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
+    { MAX_DIFF_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
     { generatedPath, matches, secretPath, sensitiveText }, { LintError }, { sourceExtension },
   ] = reviewModules;
   if (![base, head].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
@@ -65,7 +65,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
       throw new LintError('unreviewable_patch', 'A changed source patch cannot be sent safely or has no text hunks');
     }
     diffBytes += Buffer.byteLength(patch);
-    if (diffBytes > MAX_REQUEST_BYTES) throw new LintError('diff_budget', 'Patch exceeds the total source-diff budget');
+    if (diffBytes > MAX_DIFF_BYTES) throw new LintError('diff_budget', 'Patch exceeds the total source-diff budget');
     const id = 'file_' + (evidence.length + 1);
     const rules = candidatesFor({ id, file, text: patch }, policy);
     if (!rules.length) {
@@ -103,10 +103,10 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   const makeBody = (evidence, questions, context) => ({ model: policy.model, input: [...prefix.input, { role: 'user', content: [
     { type: 'input_text', text: JSON.stringify({ evidence: evidence.map(item => ({ ...item, referencedContracts: referencedContracts(item, context.selected) })), supportingContracts: context.selected, unavailableContext: [...docsMissing, ...context.missing] }) }] }], questions,
     prompt_cache_key: prefix.key, prompt_cache_options: { mode: 'explicit', ttl: '30m' } });
-  if (diagnose && !gemini) prefix.input[0].content.push({ type: 'input_text', text: evidenceDiagnosticInstruction });
-  const reviewQuestions = diagnose && !gemini ? evidenceQuestions(questions) : questions;
+  if (diagnose) prefix.input[0].content.push({ type: 'input_text', text: evidenceDiagnosticInstruction });
+  const reviewQuestions = diagnose ? evidenceQuestions(questions) : questions;
   const requests = planReviewRequests({ policy, evidence, expandedEvidence, questions: reviewQuestions, context, requested, makeBody });
-  if (gemini) return reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped });
+  if (gemini) return reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped, diagnose, docs, docsMissing });
   const send = transport === undefined ? createTransport() : transport;
   const answers = [];
   // Every planned file must receive all validated answers before reporting the
@@ -150,7 +150,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
 // trusted host composition with exact-input grants and durable storage.
 export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || process.cwd(), diagnose = false, gemini, transport } = {}) {
   const [, , , { loadPrFixture }, , { loadPrLive }, , , , , , , , , { LintError }] = reviewModules;
-  const provider = env.DECISIONS_REVIEW_PROVIDER ?? 'openai';
+  const provider = env.DECISIONS_REVIEW_PROVIDER ?? (gemini || (env.GEMINI_API_KEY && !env.OPENAI_API_KEY && !transport) ? 'gemini' : 'openai');
   if (provider === 'gemini') gemini ??= (await loadPrFixture(env, repo)) ?? (await loadPrLive(env, repo));
   if (provider === 'gemini' && !gemini)
     throw new LintError('gemini_review_unconfigured', 'Gemini review authorization is unavailable');
@@ -178,8 +178,12 @@ if (invokedAsCli && reviewModules) {
   const [{ reviewErrorRecord, reviewLogRecord }] = reviewModules;
   const explicitProvider = process.env.DECISIONS_REVIEW_PROVIDER;
   try {
-    const result = await reviewFromEnvironment(process.env, { diagnose: process.argv.includes('--diagnose-evidence') });
-    if (explicitProvider === 'gemini' || result.provider === 'gemini-decisions') {
+    const diagnose = process.argv.includes('--diagnose-evidence');
+    const result = await reviewFromEnvironment(process.env, { diagnose });
+    if (diagnose) {
+      console.log(JSON.stringify(reviewLogRecord(result)));
+      process.exitCode = result.exitCode;
+    } else if (explicitProvider === 'gemini' || result.provider === 'gemini-decisions') {
       console.log(JSON.stringify(result));
       process.exitCode = result.publishable === false ? 2 : result.exitCode;
     } else {

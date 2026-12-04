@@ -249,3 +249,101 @@ esac
   assert.equal(selected.head, headSha);
   assert.deepEqual(JSON.parse(await readFile(contextFile, 'utf8')), ['docs/review-context/guide.md']);
 });
+
+test('non-Baynex virtual repo UI/UX self-review kit: init -> sync -> check -> search.py -> reject --design-system -> quality-gate', async (t) => {
+  const rulesSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/rules.mjs'), 'utf8');
+  assert.match(rulesSrc, /export const RUBRIC_VERSION = '2\.3\.0';/);
+  const layersSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/review-layers.mjs'), 'utf8');
+  assert.match(layersSrc, /\['presentation',\s*\[[^\]]*'pages'[^\]]*\]/);
+  assert.match(layersSrc, /loading, empty and recoverable error states/);
+  assert.match(layersSrc, /touch target/);
+  assert.match(layersSrc, /non-blocking/);
+
+  const base = await mkdtemp(join(tmpdir(), 'baynex-ui-review-e2e-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const target = join(base, 'non-baynex-app');
+  await mkdir(join(target, 'lib/screens'), { recursive: true });
+  await mkdir(join(target, 'src/pages'), { recursive: true });
+  await writeFile(join(target, 'lib/screens/home_screen.dart'), 'class HomeScreen {}\n');
+  await writeFile(join(target, 'src/pages/index.tsx'), 'export default function Page() { return null; }\n');
+
+  const git = initGitRepo(target);
+  git('add', '.');
+  git('commit', '-qm', 'initial');
+
+  const initOut = execFileSync(
+    process.execPath,
+    [
+      HARNESS_CLI,
+      'init',
+      '--target',
+      target,
+      '--project-name',
+      'Non-Baynex Consumer',
+      '--project-id',
+      'proj_consumer_1',
+      '--document-id',
+      'doc_consumer_1',
+      '--repository-id',
+      'non-baynex-app',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(JSON.parse(initOut).ok, true);
+
+  const syncOut = execFileSync(process.execPath, [HARNESS_CLI, 'sync', '--target', target], { encoding: 'utf8' });
+  assert.equal(JSON.parse(syncOut).ok, true);
+
+  const checkOut = execFileSync(process.execPath, [HARNESS_CLI, 'check', '--target', target], { encoding: 'utf8' });
+  const checkRes = JSON.parse(checkOut);
+  assert.equal(checkRes.ok, true, JSON.stringify(checkRes.errors));
+
+  const syncedSearchPy = join(target, '.baynex/harness/skills/baynex-dev/ui-review/scripts/search.py');
+  const searchInfo = await stat(syncedSearchPy);
+  assert.ok(searchInfo.isFile(), 'synced search.py missing');
+  assert.notEqual(searchInfo.mode & 0o111, 0, 'synced search.py must preserve executable bit');
+
+  for (const forbidden of [
+    '.baynex/harness/skills/baynex-dev/ui-review/scripts/design_system.py',
+    '.baynex/harness/skills/baynex-dev/ui-review/scripts/preview.py',
+    '.baynex/harness/skills/baynex-dev/ui-review/data/styles.csv',
+    '.baynex/harness/skills/baynex-dev/ui-review/data/google-fonts.csv',
+  ]) {
+    assert.equal(await stat(join(target, forbidden)).catch(() => null), null, `forbidden asset synced: ${forbidden}`);
+  }
+
+  const runSearch = (args) =>
+    spawnSync('python3', [syncedSearchPy, ...args], {
+      cwd: target,
+      encoding: 'utf8',
+    });
+
+  const uxRes = runSearch(['loading error touch target', '--domain', 'ux', '--json']);
+  assert.equal(uxRes.status, 0, uxRes.stderr);
+  const uxJson = JSON.parse(uxRes.stdout);
+  assert.equal(uxJson.domain, 'ux');
+  assert.ok(uxJson.count > 0, 'expected ux domain search results');
+
+  const flutterRes = runSearch(['navigation state accessibility', '--stack', 'flutter', '--json']);
+  assert.equal(flutterRes.status, 0, flutterRes.stderr);
+  const flutterJson = JSON.parse(flutterRes.stdout);
+  assert.equal(flutterJson.stack, 'flutter');
+  assert.ok(flutterJson.count > 0, 'expected flutter stack search results');
+
+  const nextjsRes = runSearch(['loading error form', '--stack', 'nextjs', '--json']);
+  assert.equal(nextjsRes.status, 0, nextjsRes.stderr);
+  const nextjsJson = JSON.parse(nextjsRes.stdout);
+  assert.equal(nextjsJson.stack, 'nextjs');
+  assert.ok(nextjsJson.count > 0, 'expected nextjs stack search results');
+
+  const rejectedDs = runSearch(['dashboard', '--design-system']);
+  assert.notEqual(rejectedDs.status, 0, '--design-system must be rejected');
+  assert.match(rejectedDs.stderr, /unrecognized arguments: --design-system/);
+
+  const gateOut = execFileSync(
+    process.execPath,
+    [join(target, '.baynex/harness/scripts/quality-gate.mjs'), '--target', target, '--json'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(JSON.parse(gateOut).ok, true);
+});

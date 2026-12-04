@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -93,7 +93,27 @@ test('common harness validator passes on valid layout and rejects drift, workflo
   await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /quality-gate\.mjs --base/);
   await writeFile(opsHealthPath, origOpsHealth);
 
-  // 4. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
+  // 4. Reject UI review regressions: forbidden design-system assets, non-executable search.py, and outdated RUBRIC_VERSION.
+  const forbiddenDsSkill = join(base, 'skills/baynex-dev/ui-review/scripts/design_system.py');
+  const forbiddenDsHarness = join(base, 'harness/skills/baynex-dev/ui-review/scripts/design_system.py');
+  await writeFile(forbiddenDsSkill, '# forbidden\n');
+  await writeFile(forbiddenDsHarness, '# forbidden\n');
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /forbidden design-system generator asset/);
+  await rm(forbiddenDsSkill);
+  await rm(forbiddenDsHarness);
+
+  const searchPyPath = join(base, 'skills/baynex-dev/ui-review/scripts/search.py');
+  await chmod(searchPyPath, 0o644);
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /search\.py must be executable/);
+  await chmod(searchPyPath, 0o755);
+
+  const rulesPath = join(base, 'review-lint/lib/rules.mjs');
+  const origRules = await readFile(rulesPath, 'utf8');
+  await writeFile(rulesPath, origRules.replace("RUBRIC_VERSION = '2.3.0'", "RUBRIC_VERSION = '2.2.0'"));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.3\.0/);
+  await writeFile(rulesPath, origRules);
+
+  // 5. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
   const leakPath = join(base, 'harness/leak-test.md');
   for (const [label, text, pattern] of [
     ['slack channel id', 'Channel: C0TESTCHAN12\n', /slack_channel_id/],

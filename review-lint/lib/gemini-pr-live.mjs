@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { realpath } from 'node:fs/promises';
-import { createGeminiDecisionTransport } from './gemini-decisions.mjs';
+import { createGeminiDecisionTransport, DEFAULT_GEMINI_MAX_INPUT_BYTES, DEFAULT_GEMINI_MAX_USD } from './gemini-decisions.mjs';
 import { LintError } from './util.mjs';
 
 async function resolveOutsideCheckout(targetPath, repo) {
@@ -66,9 +66,9 @@ export async function loadPrLive(env, repo) {
     scope,
     prNumber,
     stateDir,
-    timeoutMs: 50000,
-    maxUsd: 0.04,
-    maxInputBytes: 128000,
+    timeoutMs: 180000,
+    maxUsd: DEFAULT_GEMINI_MAX_USD,
+    maxInputBytes: DEFAULT_GEMINI_MAX_INPUT_BYTES,
     verify: async (identity) => {
       if (
         identity.provider !== 'gemini-decisions' ||

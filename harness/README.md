@@ -1,6 +1,6 @@
 # Baynex Common Harness Kit
 
-複数のプロジェクト（Node/TS・Flutter/Dart・Python・その他言語）へ、最新の共通 AI ハーネス（pstack 適応の 10 原則・6 オンデマンドプレイブック・緩い品質ゲート・Gemini Decisions API PR 差分レビュー）を単一正本からインポート・同期するためのポータブルキットです。
+複数のプロジェクト（Node/TS・Flutter/Dart・Python・その他言語）へ、最新の共通 AI ハーネス（pstack 適応の 10 原則・7 オンデマンドプレイブック・UI 差分時専門家セルフレビュー・緩い品質ゲート・Gemini Decisions API PR 差分レビュー）を単一正本からインポート・同期するためのポータブルキットです。
 
 ## 設計方針
 
@@ -34,7 +34,8 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/CODE_STANDARDS_COMMON.md` | 緩いコード基準 | 正本から上書き同期 |
 | `.baynex/harness/OPS_AUTOMATION_BLUEPRINT.md` | AI 中心の開発・運用自動化青写真 | 正本から上書き同期 |
 | `.baynex/harness/OPERATIONS_STANDARD.md` | 運用自動化 5 領域の標準契約（Migrate/Seed/Observe/Secure/Release） | 正本から上書き同期 |
-| `.baynex/harness/skills/baynex-dev/` | 6 プレイブック・原則・pstack MIT 帰属 | 正本から上書き同期 |
+| `.baynex/harness/CLOUD_COST_STANDARD.md` | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | 正本から上書き同期 |
+| `.baynex/harness/skills/baynex-dev/` | 7 プレイブック（UI 差分時セルフレビュー含む）・原則・オフライン UI/UX レビュー検索 CLI/データ・MIT 帰属 | 正本から上書き同期 |
 | `.baynex/harness/scripts/quality-gate.mjs` | 最小ハード境界検査（構文・NUL・秘密情報・運用致命境界） | 正本から上書き同期 |
 | `.baynex/harness/scripts/ops-check.mjs` | 運用自動化安全性・健全性チェッカー（PR 破壊的 DDL・ルール・シード・マニフェスト） | 正本から上書き同期 |
 | `.baynex/harness/templates/ops/` | スタック別運用マニフェスト・構造化ロガー・ヘルスチェック WF・ランブックひな形 | 正本から上書き同期 |

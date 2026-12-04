@@ -201,7 +201,11 @@ jobs:
         env:
           BASE_SHA: ${{ steps.select.outputs.base }}
           HEAD_SHA: ${{ steps.select.outputs.head }}
+          PR_NUMBER: ${{ steps.select.outputs.number }}
           PR_CONTEXT_FILE: ${{ runner.temp }}/baynex-pr-review-context.json
+          DECISIONS_REVIEW_PROVIDER: ${{ inputs.provider }}
+          DECISIONS_STATE_DIR: ${{ runner.temp }}/gemini-decisions-state
+          GEMINI_API_KEY: ${{ secrets.BAYNEX_GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.BAYNEX_OPENAI_API_KEY }}
         run: node "$GITHUB_WORKSPACE/review-kit/review-lint/bin/pr-review.mjs" --diagnose-evidence
 
