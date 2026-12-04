@@ -1,8 +1,9 @@
 import { requestEstimate } from './prompt.mjs';
 import { LintError } from './util.mjs';
 
-export const MAX_REQUEST_BYTES = 128_000;
-const MAX_COST_USD = 0.04;
+export const MAX_REQUEST_BYTES = 256_000;
+export const MAX_DIFF_BYTES = 512_000;
+export const MAX_COST_USD = 0.25;
 
 // Return the final provider payloads together with the manifest of the evidence
 // each contains. Throw before any transport call if a complete plan cannot fit.

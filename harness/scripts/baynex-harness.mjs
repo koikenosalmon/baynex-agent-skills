@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { runQualityGate } from './quality-gate.mjs';
 import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 
-export const HARNESS_VERSION = '1.1.1';
+export const HARNESS_VERSION = '1.3.0';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
@@ -75,7 +75,8 @@ export function renderAgentsManagedBlock({ kitRepo, kitRef }) {
     '- **共通ルール正本**: [COMMON_HARNESS.md](.baynex/harness/COMMON_HARNESS.md)',
     '- **緩いコード基準**: [CODE_STANDARDS_COMMON.md](.baynex/harness/CODE_STANDARDS_COMMON.md)',
     '- **運用自動化青写真・標準契約**: [OPS_AUTOMATION_BLUEPRINT.md](.baynex/harness/OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](.baynex/harness/OPERATIONS_STANDARD.md)',
-    '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・波及確認・PR 配送）',
+    '- **クラウドコスト設計・監視標準**: [CLOUD_COST_STANDARD.md](.baynex/harness/CLOUD_COST_STANDARD.md)（D1/R2/DO/Workers のコスト設計と判断AIレビュー基準）',
+    '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・波及確認・UI/UX セルフレビュー・PR 配送）',
     '- **最小品質・運用安全ゲート**: `node .baynex/harness/scripts/quality-gate.mjs` / `node .baynex/harness/scripts/ops-check.mjs`（構文・NUL・秘密情報・無注釈破壊的 DDL・全開放ルールのみ機械ブロック）',
     '- **ステアリング原則（詳細: [principles.md](.baynex/harness/skills/baynex-dev/references/principles.md)）**: Subtract Before You Add / Foundational Thinking / Boundary Discipline / Fix Root Causes / Prove It Works / Test Behavior, Not Implementation / Sequence Verifiable Units / Guard the Context Window / Never Block on the Human / Encode Lessons in Structure',
     MARKER_END,
@@ -184,6 +185,7 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'CODE_STANDARDS_COMMON.md', dest: 'CODE_STANDARDS_COMMON.md', mode: 0o644 },
     { src: 'OPS_AUTOMATION_BLUEPRINT.md', dest: 'OPS_AUTOMATION_BLUEPRINT.md', mode: 0o644 },
     { src: 'OPERATIONS_STANDARD.md', dest: 'OPERATIONS_STANDARD.md', mode: 0o644 },
+    { src: 'CLOUD_COST_STANDARD.md', dest: 'CLOUD_COST_STANDARD.md', mode: 0o644 },
     { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
     { src: 'scripts/ops-check.mjs', dest: 'scripts/ops-check.mjs', mode: 0o755 },
     { src: 'hooks/pre-commit', dest: 'hooks/pre-commit', mode: 0o755 },
@@ -202,10 +204,12 @@ async function collectSourceHarnessFiles(sourceRoot) {
   const skillRoot = join(sourceRoot, 'skills/baynex-dev');
   const skillFiles = await listFilesRecursive(skillRoot);
   for (const rel of skillFiles) {
+    const info = await lstat(join(skillRoot, rel));
+    const mode = (info.mode & 0o111) !== 0 ? 0o755 : 0o644;
     entries.push({
       src: `skills/baynex-dev/${rel}`,
       dest: `skills/baynex-dev/${rel}`,
-      mode: 0o644,
+      mode,
     });
   }
   return entries;

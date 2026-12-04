@@ -2,7 +2,8 @@
   "version": 1,
   "prContextPaths": [
     "docs/review-context/",
-    ".baynex/ops-automation.json"
+    ".baynex/ops-automation.json",
+    ".baynex/harness/CLOUD_COST_STANDARD.md"
   ],
   "contextFiles": [],
   "prReferencedContracts": [],
@@ -11,6 +12,8 @@
     "Dev, preview, and E2E seeds must be idempotent and use synthetic data only with zero real PII or production dumps.",
     "Operational logs must be structured JSON with request/operation context and must never emit raw secrets, tokens, cookies, or unredacted PII.",
     "Privileged mutations and auth boundaries must enforce authorization, rate limiting where applicable, and auditable event recording.",
-    "Release and background failure paths must preserve consistency, avoid silent error swallowing, and support post-deploy health verification."
+    "Release and background failure paths must preserve consistency, avoid silent error swallowing, and support post-deploy health verification.",
+    "Cloudflare D1 / SQL queries on hot or read paths must avoid unconditional background sweeps, unindexed correlated NOT EXISTS/UPDATE full table scans, repeated sqlite_master tableExists loops, and Cron infinite retry/no-op update loops.",
+    "Cloudflare R2 immutable content-addressed objects should be cached to limit Class B GetObject volume; temporary/log/video buckets need lifecycle expiration rules; never place high-read buckets on Infrequent Access (IA) due to retrieval fees ($0.01/GB) and 30-day minimums."
   ]
 }

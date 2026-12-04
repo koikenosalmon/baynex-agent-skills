@@ -1,7 +1,7 @@
 import { layerRubric } from './review-layers.mjs';
 import { matches } from './safety.mjs';
 
-export const RUBRIC_VERSION = '2.2.0';
+export const RUBRIC_VERSION = '2.3.0';
 export const RULES = Object.freeze({
   naming: {
     compliant: 'The name conveys the inputs, result and externally observable effects; transparent caching may preserve read semantics.',

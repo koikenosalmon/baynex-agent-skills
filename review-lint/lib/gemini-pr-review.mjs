@@ -1,6 +1,17 @@
-import { decisionModel, decisionPlan, liveDecisionTransport, runDecisions } from './gemini-decisions.mjs';
+import {
+  decisionModel,
+  decisionPlan,
+  DEFAULT_GEMINI_MAX_INPUT_BYTES,
+  DEFAULT_GEMINI_MAX_USD,
+  liveDecisionTransport,
+  runDecisions
+} from './gemini-decisions.mjs';
+import { reviewRequestEvidence } from './pr-review-evidence.mjs';
 import { hash, LintError } from './util.mjs';
 import { RULES } from './rules.mjs';
+
+const COMPACT_REFERENCE_THRESHOLD = 24;
+const SINGLE_REQUEST_TIMEOUT_MS = 60000;
 
 function hunkReferences(file, patch) {
   const refs = {};
@@ -31,9 +42,10 @@ function hunkReferences(file, patch) {
   const ordered = Object.entries(refs).sort(
     ([a], [b]) => Number(b.startsWith('head_')) - Number(a.startsWith('head_'))
   );
-  if (ordered.length <= 254) return Object.fromEntries(ordered);
-  // Large edits still include every changed line. Group only consecutive lines
-  // on the same side of the diff, preserving exact citation endpoints.
+  if (ordered.length <= COMPACT_REFERENCE_THRESHOLD) return Object.fromEntries(ordered);
+  // Larger edits still include every changed line while avoiding exploding
+  // per-criterion anchor choices. Group consecutive lines on the same side of
+  // the diff, preserving exact citation endpoints.
   const ranges = [];
   for (const [key] of ordered) {
     const [side, number] = key.split('_');
@@ -50,16 +62,28 @@ function hunkReferences(file, patch) {
   );
 }
 
-export async function reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped }) {
+export async function reviewGeminiPlan({
+  gemini,
+  base,
+  head,
+  policy,
+  requests,
+  locations,
+  evidence,
+  skipped,
+  diagnose = false,
+  docs = [],
+  docsMissing = []
+}) {
   const { scope, prNumber } = gemini;
   if (scope?.purpose !== 'code_review' || !Number.isSafeInteger(prNumber) || prNumber < 1)
     throw Error('invalid_pr_scope');
   const diffDigest = hash(evidence.map(({ file, patch }) => ({ file, patch })));
   const version = [prNumber, base, head, diffDigest].join('/');
   const jobs = [];
-  const maxInputBytes = Math.min(gemini.maxInputBytes, policy.limits.maxRequestBytes, 128000);
-  const maxUsd = Math.min(gemini.maxUsd, policy.limits.maxCostUsd, 0.04);
-  for (const { body, items: files } of requests) {
+  const maxInputBytes = Math.min(gemini.maxInputBytes, policy.limits.maxRequestBytes, DEFAULT_GEMINI_MAX_INPUT_BYTES);
+  const maxUsd = Math.min(gemini.maxUsd, policy.limits.maxCostUsd, DEFAULT_GEMINI_MAX_USD);
+  for (const [requestIndex, { body, items: files }] of requests.entries()) {
     const payload = JSON.parse(body.input.at(-1).content[0].text);
     const context = {
       defensiveReview:
@@ -82,9 +106,9 @@ export async function reviewGeminiPlan({ gemini, base, head, policy, requests, l
             const rule = locations.get(q.name).rule;
             return {
               name: rule,
-              instructions: q.instructions + ' ' + RULES[rule].title,
+              instructions: q.instructions + (diagnose ? '' : ' ' + RULES[rule].title),
               choices: Object.fromEntries(
-                q.choices.map((c) => [c.value, c.description || RULES[rule][c.value] || c.value])
+                q.choices.map((c) => [c.value, c.description || (!diagnose && RULES[rule][c.value]) || c.value])
               )
             };
           })
@@ -94,12 +118,12 @@ export async function reviewGeminiPlan({ gemini, base, head, policy, requests, l
         throw new LintError('evidence_limit', 'Changed file exceeds the line citation limit');
       const combined = decisionPlan(scope, [...items, item], context);
       if (items.length && (combined.bytes > maxInputBytes || Object.keys(combined.body.questions).length > 1000)) {
-        jobs.push({ context, items });
+        jobs.push({ context, items, requestIndex: requestIndex + 1 });
         items = [];
       }
       items.push(item);
     }
-    jobs.push({ context, items });
+    jobs.push({ context, items, requestIndex: requestIndex + 1 });
   }
   const plans = jobs.map((job) => decisionPlan(scope, job.items, job.context));
   if (
@@ -113,8 +137,9 @@ export async function reviewGeminiPlan({ gemini, base, head, policy, requests, l
     uncertainty = [],
     jobIds = [];
   const deadline = Date.now() + gemini.timeoutMs;
+  const remainingTimeout = () => Math.min(SINGLE_REQUEST_TIMEOUT_MS, Math.max(0, deadline - Date.now()));
   for (const job of jobs) {
-    await runDecisions({ ...gemini, ...job, maxInputBytes, maxUsd, timeoutMs: deadline - Date.now() });
+    await runDecisions({ ...gemini, ...job, maxInputBytes, maxUsd, timeoutMs: remainingTimeout() });
   }
   // Recheck earlier groups as well when combining the verdict. A missing
   // receipt is never submitted by this readback.
@@ -126,7 +151,7 @@ export async function reviewGeminiPlan({ gemini, base, head, policy, requests, l
         ...job,
         maxInputBytes,
         maxUsd,
-        timeoutMs: deadline - Date.now(),
+        timeoutMs: remainingTimeout(),
         readOnly: true
       })
     );
@@ -165,6 +190,49 @@ export async function reviewGeminiPlan({ gemini, base, head, policy, requests, l
       )
     )
   );
+  if (diagnose) {
+    const diagnoses = [];
+    for (const [index, items] of verified.entries()) {
+      const request = jobs[index].requestIndex;
+      for (const item of items) {
+        if (!item.findings?.length) {
+          const planned = jobs[index].items.find((entry) => entry.id === item.id);
+          for (const criterion of planned?.criteria || []) {
+            diagnoses.push({
+              file: item.id,
+              rule: criterion.name,
+              request,
+              neededEvidence: 'cannot_identify',
+              providerChoice: 'unknown',
+              confidence: null
+            });
+          }
+          continue;
+        }
+        for (const finding of item.findings) {
+          const providerChoice = finding.choice || 'unknown';
+          const confident = providerChoice !== 'unknown' && finding.confidence >= policy.confidenceThreshold;
+          diagnoses.push({
+            file: item.id,
+            rule: finding.criterion,
+            request,
+            neededEvidence: confident ? providerChoice : 'cannot_identify',
+            providerChoice,
+            confidence: finding.confidence ?? null
+          });
+        }
+      }
+    }
+    return {
+      status: 'evidence_diagnostic',
+      provider: 'gemini-decisions',
+      evaluation: liveDecisionTransport(gemini.transport) ? 'provider' : 'fixture',
+      requestEvidence: reviewRequestEvidence(requests, docs),
+      unavailableArchitectureDocuments: docsMissing,
+      diagnoses,
+      exitCode: 0
+    };
+  }
   for (const [index, items] of verified.entries()) {
     jobIds.push(receipts[index].jobId);
     for (const item of items) {

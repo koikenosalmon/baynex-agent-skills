@@ -7,7 +7,7 @@ import { RULES, RUBRIC_VERSION } from './rules.mjs';
 
 const schema = JSON.parse(await readFile(new URL('../schemas/config.schema.json', import.meta.url), 'utf8'));
 const validate = new Ajv({ allErrors: true }).compile(schema);
-export const DEFAULT_LIMITS = Object.freeze({ maxFileBytes: 300000, maxUnitBytes: 24000, maxContextBytes: 60000, maxRequestBytes: 180000, maxRequests: 100, maxQuestionsPerRequest: 80, maxInputTokens: 2000000, maxCostUsd: 5, concurrency: 1, timeoutMs: 60000 });
+export const DEFAULT_LIMITS = Object.freeze({ maxFileBytes: 300000, maxUnitBytes: 24000, maxContextBytes: 60000, maxRequestBytes: 256000, maxRequests: 100, maxQuestionsPerRequest: 80, maxInputTokens: 2000000, maxCostUsd: 5, concurrency: 1, timeoutMs: 60000 });
 export const DEFAULT_PRICING = Object.freeze({ inputPerMillion: 0.10, cacheReadPerMillion: 0.01, cacheWritePerMillion: 0.125, multiplier: 1, source: 'https://developers.openai.com/api/docs/guides/decisions + https://developers.openai.com/api/docs/pricing (2026-11-06 standard <=272K, output free)' });
 export async function loadPolicy(repo, configFile) {
   const file = configFile ?? '.review-lint.json';

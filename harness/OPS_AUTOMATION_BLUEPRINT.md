@@ -109,6 +109,7 @@ CI または任意 `pre-commit` で即座に失敗させる対象は、回復コ
 ## 6. 関連ドキュメント・スクリプト
 
 - 5 領域の運用標準契約・ランブック: [OPERATIONS_STANDARD.md](OPERATIONS_STANDARD.md)
+- クラウドコスト設計・監視標準（D1 / R2 / DO / Workers）: [CLOUD_COST_STANDARD.md](CLOUD_COST_STANDARD.md)
 - 共通開発ルール正本: [COMMON_HARNESS.md](COMMON_HARNESS.md)
 - 緩いコード基準: [CODE_STANDARDS_COMMON.md](CODE_STANDARDS_COMMON.md)
 - 運用自動化パック CLI / チェッカー: `baynex-harness` CLI / [scripts/ops-check.mjs](scripts/ops-check.mjs) / [scripts/quality-gate.mjs](scripts/quality-gate.mjs)

@@ -16,13 +16,14 @@ description: 共通開発ハーネスのタスク（調査・バグ修正・機�
 | 機能実装 | 新機能・仕様変更の最小垂直スライス実装 | [playbooks/feature.md](playbooks/feature.md) |
 | リファクタリング | 外部挙動を変えない構造整理・重複削減・分割 | [playbooks/refactoring.md](playbooks/refactoring.md) |
 | 波及・安全確認 | 変更が壊しうる範囲の洗い出しと安全根拠の実行証明 | [playbooks/blast-radius.md](playbooks/blast-radius.md) |
+| UI/UX 専門家セルフレビュー | UI/画面差分があるときの PR 前セルフレビュー（UI 定義・新規設計では不使用） | [playbooks/ui-self-review.md](playbooks/ui-self-review.md) |
 | PR・CI・マージ・反映 | PR 作成・CI 監視・レビュー対応・`main` マージ・配備確認 | [playbooks/pr-delivery.md](playbooks/pr-delivery.md) |
 
 ## 2. 参照リファレンス（必要時のみ読む）
 
 - [references/principles.md](references/principles.md) — 10 原則の詳細とアンチパターン
 - [references/correct-and-verify.md](references/correct-and-verify.md) — 再発防止の階層（`correct`）、適所 TDD、実動作ベースの完了証跡基準
-- [UPSTREAM.md](UPSTREAM.md) / [LICENSE-pstack.txt](LICENSE-pstack.txt) — `cursor/plugins/pstack`（MIT）の出典・適応内訳
+- [UPSTREAM.md](UPSTREAM.md) / [LICENSE-pstack.txt](LICENSE-pstack.txt) / [LICENSE-ui-ux-pro-max.txt](LICENSE-ui-ux-pro-max.txt) — `cursor/plugins/pstack` および `nextlevelbuilder/ui-ux-pro-max-skill`（ともに MIT）の出典・適応内訳
 
 ## 3. 共通の非妥協ルール
 
