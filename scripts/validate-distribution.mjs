@@ -147,20 +147,28 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/OPS_AUTOMATION_BLUEPRINT.md',
     'harness/OPERATIONS_STANDARD.md',
     'harness/CLOUD_COST_STANDARD.md',
+    'harness/DESIGN_REVIEW_MCP.md',
     'harness/README.md',
     'harness/hooks/pre-commit',
     'harness/scripts/baynex-harness.mjs',
+    'harness/scripts/cf-issue-triage.mjs',
+    'harness/scripts/design-review.mjs',
     'harness/scripts/ops-check.mjs',
     'harness/scripts/quality-gate.mjs',
+    'harness/scripts/safe-outputs-validator.mjs',
     'harness/scripts/select-pr-review.mjs',
+    'harness/scripts/stash-run.mjs',
     'harness/templates/caller-decisions-pr-review.yml',
     'harness/templates/caller-decisions-pr-review-cross-owner.yml',
+    'harness/templates/mcp-design-review.json',
     'harness/templates/review-lint.minimal.json',
+    'harness/templates/ops/gitignore.harness-stash',
     'harness/templates/ops/ops-automation.cloudflare-d1.json',
     'harness/templates/ops/ops-automation.firebase-firestore.json',
     'harness/templates/ops/ops-automation.sql-backend.json',
     'harness/templates/ops/ops-health-check.yml',
     'harness/templates/ops/runbook-incident.md',
+    'harness/templates/ops/safe-outputs-workflow.yml',
     'harness/templates/ops/structured-logger.mjs',
     'review-lint/package.json',
     'review-lint/npm-shrinkwrap.json',
@@ -249,6 +257,20 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
       const info = await stat(join(baseDir, skillBase, rel)).catch(() => null);
       assert(!info, `${skillBase}/${rel}: forbidden design-system generator asset must not be distributed`);
     }
+  }
+
+  // Validate MCP judgment-AI design review assets and canonical owner criteria (R-COP-09 / R-LAY-14).
+  const designReviewCliInfo = await stat(join(baseDir, 'harness/scripts/design-review.mjs')).catch(() => null);
+  assert(designReviewCliInfo?.isFile() && (designReviewCliInfo.mode & 0o111) !== 0, 'harness/scripts/design-review.mjs: must be executable (0755)');
+  const mcpDesignTpl = JSON.parse(await readFile(join(baseDir, 'harness/templates/mcp-design-review.json'), 'utf8'));
+  assert(Boolean(mcpDesignTpl?.mcpServers?.['baynex-design-review']), 'harness/templates/mcp-design-review.json: missing baynex-design-review server entry');
+  for (const guideRel of [
+    'harness/DESIGN_REVIEW_MCP.md',
+    'harness/skills/baynex-dev/playbooks/ui-self-review.md',
+    'skills/baynex-dev/playbooks/ui-self-review.md',
+  ]) {
+    const guideText = await readFile(join(baseDir, guideRel), 'utf8');
+    assert(guideText.includes('R-COP-09') && guideText.includes('R-LAY-14'), `${guideRel}: must document canonical owner criteria R-COP-09 and R-LAY-14`);
   }
 
   // Validate reusable Decisions PR review workflow and caller templates.

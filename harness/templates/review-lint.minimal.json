@@ -14,6 +14,7 @@
     "Privileged mutations and auth boundaries must enforce authorization, rate limiting where applicable, and auditable event recording.",
     "Release and background failure paths must preserve consistency, avoid silent error swallowing, and support post-deploy health verification.",
     "Cloudflare D1 / SQL queries on hot or read paths must avoid unconditional background sweeps, unindexed correlated NOT EXISTS/UPDATE full table scans, repeated sqlite_master tableExists loops, and Cron infinite retry/no-op update loops.",
-    "Cloudflare R2 immutable content-addressed objects should be cached to limit Class B GetObject volume; temporary/log/video buckets need lifecycle expiration rules; never place high-read buckets on Infrequent Access (IA) due to retrieval fees ($0.01/GB) and 30-day minimums."
+    "Cloudflare R2 immutable content-addressed objects should be cached to limit Class B GetObject volume; temporary/log/video buckets need lifecycle expiration rules; never place high-read buckets on Infrequent Access (IA) due to retrieval fees ($0.01/GB) and 30-day minimums.",
+    "Cloudflare Workers observability configs with persisted logs must set an explicit head_sampling_rate (default <= 0.1) and redact_query_string: true instead of leaving implicit/explicit 1.0 full sampling without an allow-full-sampling justification."
   ]
 }

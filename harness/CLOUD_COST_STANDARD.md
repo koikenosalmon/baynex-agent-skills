@@ -60,6 +60,15 @@ Workers Paid Plan の無料枠（アカウント合算）は **Durable Objects: 
    - 不要な高頻度 `alarm()` ポーリングや、1 リクエスト内で長時間外部 API を待ち続ける設計を避け、状態遷移イベント駆動へ寄せる。
 2. **Workers CPU 時間とポーリング頻度の適正化**
    - ホスト／エージェントからのポーリングは適正間隔・バックオフを設け、1 回の応答で巨大 JSON の再シリアライズや不要な全件クエリを繰り返さない。
+3. **Workers Observability / ログボリューム課金（2026-12-01 発効）のサンプリング防衛**
+   - 2026-12-01 より Cloudflare Workers Observability / Logs はボリューム課金（Paid Plan **50 GB/月込み・超過 $0.25/GB**）が適用される。`observability.enabled: true` のまま `head_sampling_rate` を未指定にすると **デフォルト `1.0`（全リクエスト 100% 保存）** となり、高トラフィックや Cron/ポーリング集中時に無料枠 50 GB/月を容易に超過する。
+   - **標準サンプリング設定**:
+     - 通常リクエストログは **`head_sampling_rate: 0.1`（10% 目安、高トラフィック Worker は `0.01`〜`0.05`）** および **`redact_query_string: true`** を基本とする。
+     - ログ保存（`logs.persist: true`）を有効にする全 Worker は、`wrangler.toml` または `wrangler.*` の `observability` ブロックに明示的な `head_sampling_rate`（または `logs.head_sampling_rate`）を設定する。
+     - **異常系・エラーの可視性確保**: 通常ログのサンプリング率を下げても、**Workers Issues（リアルタイム例外検知）**・構造化エラー集約（5xx / 未処理例外 / 認証異常スパイク）・Custom Alerts によって異常系を捕捉し、平常時ログの全量保存に依存しない設計にする。
+   - **例外許容と機械検知（止めすぎない運用）**:
+     - `ops-check.mjs` は `observability.enabled: true` かつ `head_sampling_rate` 未指定または `>= 1.0` を **非ブロック警告（`worker_observability_full_sampling`）** として検出する。
+     - 一時的な障害調査や極低トラフィックの監査専用 Worker で意図的に全量保存（`1.0`）する場合は、設定ファイル内のコメントに `ops-check:allow-full-sampling reason=<理由>` を明記するか、コメント不可の JSON では `.baynex/ops-automation.json` の `observability.allowFullSampling` に `{ "file": "...", "reason": "..." }` を宣言して許容する（調査終了後は `0.1` 等の標準値へ戻す）。
 
 ---
 
@@ -71,6 +80,7 @@ PR 差分レビューでは、以下の「観測可能なコスト欠陥」を�
 - Cron タスクが恒久失敗行や未変更データを毎ティック `UPDATE` し続ける構造になっていないか。
 - R2 の不変オブジェクトをキャッシュなしで高頻度 `GetObject` していないか、新規一時成果物バケット／プレフィックスに保持期限の方針があるか。
 - 高読取バケットへ R2 Infrequent Access (IA) を誤設定していないか。
+- Workers 設定（`wrangler.toml` / `wrangler.*`）で `observability.enabled: true` にしたまま `head_sampling_rate` 未指定（デフォルト `1.0`）または `1.0` 放置になっていないか（正当理由なしの全量保存は `0.1` 以下を推奨、`redact_query_string: true` も併せて確認）。
 
 ---
 
@@ -85,5 +95,8 @@ PR 差分レビューでは、以下の「観測可能なコスト欠陥」を�
 | 日次スパイク（直近 24h vs 直近 7d 日平均） | **1.5 倍以上**（かつ有意な利用量） | **2.5 倍以上** | 直近デプロイ・Cron・外部クライアント増加の切り分け |
 | R2 ライフサイクル未設定バケット | **0.5 GB 以上**で削除ルールなし | **2.0 GB 以上**で削除ルールなし | 一時成果物・ログ・過去動画への Lifecycle 削除ルール追加 |
 | R2 高頻度 `GetObject` バケット | **7 日間 10 万回以上** | **月間換算 1,000 万回接近/超過** | 不変ハッシュキャッシュ導入（IA 誤用を禁止） |
+| Workers Observability ログ容量・サンプリング | **35 GB/月以上**（50 GB 無料枠の 70%）または **`head_sampling_rate: 1.0` 放置** | **50 GB/月超過**（超過 $0.25/GB） | 通常ログ `head_sampling_rate: 0.1` 以下へ調整し、異常系は Workers Issues / Custom Alerts で捕捉 |
 
 > **グロス推計と実請求の区別**: ダッシュボード等で無料枠未控除の「従量推計」を表示する場合も、監視レポートでは必ず **アカウント全体の無料枠控除後の実超過課金見込み** を併記し、「本当に課金が出ている項目」と「無料枠内で 0 円の項目」を混同しないようにする。
+>
+> **エージェント実行時の出力分離（Progressive Disclosure）**: 監査スクリプト（Markdown/JSON とも十数〜数十 KB に達しうる）を AI エージェントから実行する場合は `--stash` または `.baynex/harness/scripts/stash-run.mjs` 経由で `.harness-stash/` へ退避し、要点プレビューと必要箇所の `jq` / `grep` のみ参照する。

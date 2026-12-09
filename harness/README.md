@@ -35,10 +35,16 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/OPS_AUTOMATION_BLUEPRINT.md` | AI 中心の開発・運用自動化青写真 | 正本から上書き同期 |
 | `.baynex/harness/OPERATIONS_STANDARD.md` | 運用自動化 5 領域の標準契約（Migrate/Seed/Observe/Secure/Release） | 正本から上書き同期 |
 | `.baynex/harness/CLOUD_COST_STANDARD.md` | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | 正本から上書き同期 |
-| `.baynex/harness/skills/baynex-dev/` | 7 プレイブック（UI 差分時セルフレビュー含む）・原則・オフライン UI/UX レビュー検索 CLI/データ・MIT 帰属 | 正本から上書き同期 |
+| `.baynex/harness/DESIGN_REVIEW_MCP.md` | CI 不要の判断AIデザインレビュー（MCP / ローカル CLI）利用ガイド | 正本から上書き同期 |
+| `.baynex/harness/skills/baynex-dev/` | 7 プレイブック（判断AIデザインレビュー＆UI セルフレビュー含む）・原則・オフライン UI/UX レビュー検索 CLI/データ・MIT 帰属 | 正本から上書き同期 |
+| `.baynex/harness/scripts/design-review.mjs` | ローカル画像/コード→Baynex MCP `review_design` 呼出 CLI（自動 Base64 化・構造化判定・日本語サマリ） | 正本から上書き同期 |
+| `.baynex/harness/templates/mcp-design-review.json` | Claude / Codex / Antigravity / Orca 向け MCP 設定テンプレート | 正本から上書き同期 |
 | `.baynex/harness/scripts/quality-gate.mjs` | 最小ハード境界検査（構文・NUL・秘密情報・運用致命境界） | 正本から上書き同期 |
-| `.baynex/harness/scripts/ops-check.mjs` | 運用自動化安全性・健全性チェッカー（PR 破壊的 DDL・ルール・シード・マニフェスト） | 正本から上書き同期 |
-| `.baynex/harness/templates/ops/` | スタック別運用マニフェスト・構造化ロガー・ヘルスチェック WF・ランブックひな形 | 正本から上書き同期 |
+| `.baynex/harness/scripts/ops-check.mjs` | 運用自動化安全性・健全性チェッカー（PR 破壊的 DDL・ルール・シード・Observability サンプリング・Safe Outputs 権限分離・マニフェスト） | 正本から上書き同期 |
+| `.baynex/harness/scripts/cf-issue-triage.mjs` | Cloudflare Workers Issues（MCP Events）＆Unified Logs 401/403・WAF スパイク AI 一次調査 CLI（自動マスキング付き） | 正本から上書き同期 |
+| `.baynex/harness/scripts/safe-outputs-validator.mjs` | GitHub Actions Read-Only AI 推論→Safe Outputs 契約バリデータ（許可アクション・件数/文字数上限・秘密情報/WF 改変遮断） | 正本から上書き同期 |
+| `.baynex/harness/scripts/stash-run.mjs` | Strands Stash 型出力退避ラッパー CLI（長大出力を `.harness-stash/` へ分離・KPI 計測・TTL/容量清掃） | 正本から上書き同期 |
+| `.baynex/harness/templates/ops/` | スタック別運用マニフェスト・構造化ロガー・ヘルスチェック WF・Safe Outputs 2 ジョブ分離 WF・ランブック・`.gitignore` ひな形 | 正本から上書き同期 |
 | `.baynex/harness/hooks/pre-commit` | 任意の軽量 Git hook | 正本から上書き同期 |
 | `.baynex/harness/manifest.json` | 同期メタデータ・SHA-256 ダイジェスト | 正本から更新 |
 | `.baynex/ops-automation.json` | プロジェクト固有の運用自動化契約（`--stack` / `ops-init` 指定時のみ作成） | 既存ファイルを保持 |
@@ -70,7 +76,17 @@ node .baynex/harness/scripts/quality-gate.mjs --base origin/main
 # 運用自動化マニフェストの初期化と PR 差分/全体チェック
 node /path/to/harness/scripts/baynex-harness.mjs ops-init --target /path/to/your-project --stack cloudflare-d1
 node .baynex/harness/scripts/ops-check.mjs --base origin/main
+
+# 長大出力の退避実行（Strands Stash 型 Progressive Disclosure）・KPI 集計・自動清掃
+node .baynex/harness/scripts/stash-run.mjs --label test-run -- npm test
+node .baynex/harness/scripts/stash-run.mjs --stats
+node .baynex/harness/scripts/stash-run.mjs --prune
+
+# CI 不要の判断AIデザインレビュー（オーナーへモックアップ・スクショを提示する前の必須チェック）
+node .baynex/harness/scripts/design-review.mjs --image ./mockup.png --stage mockup --project-name "Your Project" --screen "対象画面"
 ```
+
+`init` / `sync` 実行時は対象リポジトリの `.gitignore` へ `.harness-stash/` を自動追記します（標準スニペット: `.baynex/harness/templates/ops/gitignore.harness-stash`）。
 
 プロジェクト固有の正当な例外パス（レガシーディレクトリやコメント不可の JSON 等）は `.baynex/ops-automation.json` の `qualityGate.ignorePaths` / `qualityGate.ignoreRules` で宣言できます。
 

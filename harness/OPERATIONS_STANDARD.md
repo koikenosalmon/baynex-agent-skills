@@ -83,12 +83,22 @@
 ### 3.3 AI 一次調査の導線とランブック
 アラート通知には、人間または AI エージェントが即座に一次調査を開始できる最小コンテキスト（`service`, `env`, `operation`, `errorCode`, `release`, `firstSeenAt`, `occurrences`, ランブックパス）を含めます。標準ランブックひな形は [templates/ops/runbook-incident.md](templates/ops/runbook-incident.md) を使用します。
 
+- **Cloudflare Workers Observability サンプリング防衛**: 通常ログは `head_sampling_rate: 0.1` 以下＋`redact_query_string: true` を標準とし（詳細は [CLOUD_COST_STANDARD.md](CLOUD_COST_STANDARD.md)）、異常系は **Workers Issues** および **Unified Logs / Custom Alerts** で捕捉します。
+- **Workers Issues / 401・403・WAF スパイク AI 一次調査 CLI**: MCP Events（`cloudflare.alert.workers_observability_real_time_issue`）や Custom Alerts / Webhook ペイロードは `.baynex/harness/scripts/cf-issue-triage.mjs` へ渡すことで、秘密情報・生メールの自動マスキング済みの一次調査サマリー（影響範囲・直近デプロイ照合・切り分け仮説・Unified Logs クエリ・次アクション）を 5 分以内（通常数秒）で構造化生成できます。
+
+### 3.4 長大出力のファイルシステム分離（Strands Stash 型 Progressive Disclosure）
+コスト監査・運用チェック・E2E ログ回収・テスト実行・ビルド出力などの長大出力をそのまま LLM コンテキストへ流すとトークン消費と精度劣化を招きます。エージェントによる調査・検証コマンドでは共通ラッパー `.baynex/harness/scripts/stash-run.mjs`（または対応スクリプトの `--stash` オプション）を利用します。
+
+- **自動退避と素通し**: 既定閾値（4KB または 60 行）を超えた出力のみ `.harness-stash/<timestamp>-<slug>.<ext>` へ保存し、端末へは終了コード・サイズ・要点プレビュー・退避パス・`grep`/`sed`/`jq` での深掘り例だけを返します。短い出力はそのまま素通しします。
+- **KPI 計測と秘密マスキング**: 実行ごとに元バイト数・返却バイト数・削減率・終了コードを `.harness-stash/metrics.jsonl` へ記録します（一般的な API キー・Bearer トークン等は自動マスク）。効果検証時は `node .baynex/harness/scripts/stash-run.mjs --stats` で集計します。
+- **自動清掃と Git 除外**: 既定 7 日 TTL および総容量上限 50MB を超えた古い退避ファイルは自動削除（または `--prune` で手動清掃）され、`.harness-stash/` は `.gitignore`（標準ひな形: [templates/ops/gitignore.harness-stash](templates/ops/gitignore.harness-stash)）でコミット対象から除外します。
+
 ---
 
 ## 4. 不正アクセス・セキュリティ監視（Security & Abuse Monitoring）
 
 ### 4.1 認証・認可異常とトラフィック保護
-- **401 / 403 スパイク検知**: 認証失敗（401）・権限拒否（403）・レート制限発動（429）を構造化イベント（`auth_denied`, `rate_limited`）として記録し、短時間のスパイクを検知・通知する。
+- **401 / 403・WAF スパイク検知（Unified Logs / Custom Alerts）**: 認証失敗（401）・権限拒否（403）・レート制限発動（429）・WAF Block/Challenge を構造化イベント（`auth_denied`, `rate_limited`）または Cloudflare Unified Logs として記録し、独自ログ基盤を持たずに Custom Alerts で短時間スパイクを検知・通知する（標準クエリとアラート設計テンプレートは [templates/ops/runbook-incident.md](templates/ops/runbook-incident.md) を参照）。
 - **レート制限・WAF・Bot 保護**:
   - 認証エンドポイント・書込 API・公開フォーム・OAuth 登録には必ずレート制限を配置する（例: 認証 20 req/min、書込 120 req/min、読取 600 req/min を目安に用途調整）。
   - 外部公開エンドポイントは Cloudflare WAF / Cloud Armor 等のエッジ保護と適切な CORS（`*` と `Access-Control-Allow-Credentials: true` の併用禁止）を設定する。

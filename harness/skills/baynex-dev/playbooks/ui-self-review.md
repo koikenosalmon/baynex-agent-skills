@@ -1,19 +1,37 @@
-# Playbook: UI/UX Self-Review（UI/UX 専門家セルフレビュー）
+# Playbook: Design Review & UI/UX Self-Review（判断AIデザインレビュー＆UI/UX 専門家セルフレビュー）
 
-UI / 画面に変更があるタスクで、PR を出す前に**実装とは別視点の「UI/UX 専門家レビュー役」**からアドバイスを募るためのオンデマンドプレイブック。
+デザインモックアップ・画面ラフ・実画面スクリーンショット・UI 差分を**オーナーへ提示する前（PR/CI 経由か否かを問わず）**に、独立した**判断AIデザインレビュー（MCP `review_design` / CLI）**と**別視点の UI/UX 専門家セルフレビュー**を通すためのオンデマンドプレイブック。
 
 出典: [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)（MIT License・同梱 [LICENSE-ui-ux-pro-max.txt](../LICENSE-ui-ux-pro-max.txt)）の `design-review` 観点とレビュー用知見データを共通ハーネス向けに適応。
 
 ## 1. 適用範囲と厳守事項
 
-- **使うタイミング（UI 差分時のみ）**:
-  - Web（React / Next.js / Vue / Svelte / HTML / CSS / Tailwind 等）やモバイル（Flutter / React Native / SwiftUI / Jetpack Compose 等）の画面・コンポーネント・スタイル・インタラクションに変更があるときの **PR 前セルフレビュー**。
+- **必ず判断AIデザインレビュー（MCP / CLI）を通す場面（CI 不要・最優先ガードレール）**:
+  - **モックアップ提案・画面ラフ・実画面スクショ共有・UI 変更 PR を含め、デザイン案や画面をオーナーへ提示する前は必ず** `review_design` MCP ツールまたは `node .baynex/harness/scripts/design-review.mjs` を実行する（詳細: `.baynex/harness/DESIGN_REVIEW_MCP.md`）。
+  - `blockingIssues`（明確な AI感／AIスロップ・引き算不足・課題と次アクションの即時理解性不足〔`R-COP-09`〕・過度な無機質化/業務フォーム化〔`R-LAY-14`〕・視覚階層/視認性/タップ領域/レイアウト破綻・UX 欠陥・プロジェクト禁止事項違反）と強い AI感（`aiSlopRisk.level === "high"`）を解消し、`readyForOwner: true`（`verdict: "pass"`）になってからオーナーへ提示する。
   - バックエンド・API・DB マイグレーション・CLI・ドキュメントのみの変更時は **スキップ** する。
 - **使わない場面（厳守）**:
-  - **UI 定義・ワイヤーフレーム・新規画面設計の段階では使わない。**
   - デザインシステム生成（`--design-system` / `--persist`）やブランド・ロゴ・スライド・バナー生成は同梱しておらず、使用しない。既存プロジェクトのデザインシステムや自由な実装フローを制約しない。
-- **CI ハード失敗にしない**:
-  - セルフレビューは品質向上のためのソフトフィードバックであり、好みの差で開発や CI を止めない。
+- **好みの差は非ブロッキング（オーナー方針）**:
+  - `nonBlockingSuggestions` / `Medium` / `Nit` のような好みの差で開発や CI をハード停止しない。
+
+## 1.5 判断AIデザインレビュー実行（CI 不要・全プロジェクト共通）
+
+1. **ローカル CLI から投げる（モックアップ・実画面スクショ共通）**:
+   ```sh
+   node .baynex/harness/scripts/design-review.mjs \
+     --image ./path/to/mockup-or-screenshot.png \
+     --viewport 390x844 \
+     --stage mockup \
+     --project-name "<プロジェクト名>" \
+     --screen "<画面名>" \
+     --audience "<対象ユーザー>" \
+     --purpose "<画面の主目的>" \
+     --design-context "<プロジェクト固有のデザイン方針>"
+   ```
+2. **MCP ツールから直接呼ぶ（Claude / Codex / Antigravity / Orca）**:
+   - `review_design` に `images`（PNG/JPEG/WebP）や `mediaIds` / `workItemId` / `code` / `diff` とプロジェクト文脈（`projectId`, `projectName`, `targetAudience`, `screenPurpose`, `designContext`, `projectRules`, `stage`）を渡す。
+   - 指摘が出た場合は修正後に再実行し、`readyForOwner: true` の `reviewId` を提示メッセージや PR 本文へ添える。
 
 ## 2. レビュー手順（別視点の専門家サブエージェントに募る）
 

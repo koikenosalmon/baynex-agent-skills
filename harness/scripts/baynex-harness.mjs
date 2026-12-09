@@ -7,8 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runQualityGate } from './quality-gate.mjs';
 import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
+import { computeStashStats, pruneStashDir } from './stash-run.mjs';
 
-export const HARNESS_VERSION = '1.3.0';
+export const HARNESS_VERSION = '1.4.0';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
@@ -31,6 +32,9 @@ async function listFilesRecursive(rootDir, prefix = '') {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
+    if (entry.name === '__pycache__' || entry.name === '.DS_Store' || entry.name.endsWith('.pyc') || entry.name.endsWith('.pyo')) {
+      continue;
+    }
     if (entry.isSymbolicLink()) throw new Error(`symlink_not_allowed:${prefix ? `${prefix}/${entry.name}` : entry.name}`);
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
@@ -76,8 +80,10 @@ export function renderAgentsManagedBlock({ kitRepo, kitRef }) {
     '- **緩いコード基準**: [CODE_STANDARDS_COMMON.md](.baynex/harness/CODE_STANDARDS_COMMON.md)',
     '- **運用自動化青写真・標準契約**: [OPS_AUTOMATION_BLUEPRINT.md](.baynex/harness/OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](.baynex/harness/OPERATIONS_STANDARD.md)',
     '- **クラウドコスト設計・監視標準**: [CLOUD_COST_STANDARD.md](.baynex/harness/CLOUD_COST_STANDARD.md)（D1/R2/DO/Workers のコスト設計と判断AIレビュー基準）',
-    '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・波及確認・UI/UX セルフレビュー・PR 配送）',
+    '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・波及確認・判断AIデザインレビュー/UIセルフレビュー・PR 配送）',
+    '- **オーナー提示前の判断AIデザインレビュー（CI 不要・必須）**: デザインモックアップ・実画面スクショ・UI 差分をオーナーへ提示する前は必ず MCP `review_design` または `node .baynex/harness/scripts/design-review.mjs --image <png>` を実行し、`blockingIssues` と AI感を解消して合格してから提示する（詳細: [DESIGN_REVIEW_MCP.md](.baynex/harness/DESIGN_REVIEW_MCP.md)）',
     '- **最小品質・運用安全ゲート**: `node .baynex/harness/scripts/quality-gate.mjs` / `node .baynex/harness/scripts/ops-check.mjs`（構文・NUL・秘密情報・無注釈破壊的 DDL・全開放ルールのみ機械ブロック）',
+    '- **コンテキスト分離（Strands Stash 型 Progressive Disclosure）**: 長大なビルド・テスト・監査・E2E 出力は `node .baynex/harness/scripts/stash-run.mjs -- <cmd>` で `.harness-stash/` へ自動退避し、要点プレビューと退避パスのみ LLM へ返す（KPI 集計: `--stats`、清掃: `--prune`）',
     '- **ステアリング原則（詳細: [principles.md](.baynex/harness/skills/baynex-dev/references/principles.md)）**: Subtract Before You Add / Foundational Thinking / Boundary Discipline / Fix Root Causes / Prove It Works / Test Behavior, Not Implementation / Sequence Verifiable Units / Guard the Context Window / Never Block on the Human / Encode Lessons in Structure',
     MARKER_END,
   ].join('\n');
@@ -186,8 +192,14 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'OPS_AUTOMATION_BLUEPRINT.md', dest: 'OPS_AUTOMATION_BLUEPRINT.md', mode: 0o644 },
     { src: 'OPERATIONS_STANDARD.md', dest: 'OPERATIONS_STANDARD.md', mode: 0o644 },
     { src: 'CLOUD_COST_STANDARD.md', dest: 'CLOUD_COST_STANDARD.md', mode: 0o644 },
+    { src: 'DESIGN_REVIEW_MCP.md', dest: 'DESIGN_REVIEW_MCP.md', mode: 0o644 },
+    { src: 'scripts/design-review.mjs', dest: 'scripts/design-review.mjs', mode: 0o755 },
     { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
     { src: 'scripts/ops-check.mjs', dest: 'scripts/ops-check.mjs', mode: 0o755 },
+    { src: 'scripts/cf-issue-triage.mjs', dest: 'scripts/cf-issue-triage.mjs', mode: 0o755 },
+    { src: 'scripts/safe-outputs-validator.mjs', dest: 'scripts/safe-outputs-validator.mjs', mode: 0o755 },
+    { src: 'scripts/stash-run.mjs', dest: 'scripts/stash-run.mjs', mode: 0o755 },
+    { src: 'templates/mcp-design-review.json', dest: 'templates/mcp-design-review.json', mode: 0o644 },
     { src: 'hooks/pre-commit', dest: 'hooks/pre-commit', mode: 0o755 },
   ];
   const opsTemplateRoot = join(sourceRoot, 'templates/ops');
@@ -252,6 +264,27 @@ async function writeManagedFile(destPath, contentBuffer, mode) {
   await mkdir(dirname(destPath), { recursive: true });
   await writeFile(destPath, contentBuffer, { mode });
   if (mode === 0o755) await chmod(destPath, 0o755);
+}
+
+export async function ensureGitignoreStashEntry(repoRoot) {
+  const gitignorePath = join(repoRoot, '.gitignore');
+  const existing = (await exists(gitignorePath)) ? await readFile(gitignorePath, 'utf8') : null;
+  if (existing !== null) {
+    if (/^\s*\.harness-stash\/?\s*$/m.test(existing)) {
+      return { status: 'unchanged', path: '.gitignore' };
+    }
+    const base = existing.endsWith('\n') || existing.length === 0 ? existing : `${existing}\n`;
+    const prefix = base.length > 0 && !base.endsWith('\n\n') ? '\n' : '';
+    const updated = `${base}${prefix}# Strands Stash progressive disclosure artifacts and KPI metrics\n.harness-stash/\n`;
+    await writeFile(gitignorePath, updated, 'utf8');
+    return { status: 'updated', path: '.gitignore' };
+  }
+  await writeFile(
+    gitignorePath,
+    '# Strands Stash progressive disclosure artifacts and KPI metrics\n.harness-stash/\n',
+    'utf8',
+  );
+  return { status: 'created', path: '.gitignore' };
 }
 
 function normalizeTargets(targets) {
@@ -377,6 +410,7 @@ export async function syncHarness({
 
   await writeFile(agentsPath, nextAgents, 'utf8');
   await writeFile(claudePath, nextClaude, 'utf8');
+  const gitignoreResult = await ensureGitignoreStashEntry(repoRoot);
 
   let workflowStatus = 'skipped';
   let workflowSha256 = prevManifest?.workflow?.sha256 ?? null;
@@ -465,6 +499,7 @@ export async function syncHarness({
     managedFiles: manifest.files.length,
     targets: effectiveTargets,
     workflowStatus,
+    gitignoreStatus: gitignoreResult.status,
     ops: opsResult,
     hooks: hooksResult,
   };
@@ -595,7 +630,7 @@ function parseCli(argv) {
       key = token.slice(2);
       const flagKeys = new Set([
         'cross-owner', 'with-decisions-review', 'no-decisions-review',
-        'update-workflow', 'install-hooks', 'force', 'staged', 'json', 'skip-quality-gate', 'skip-ops-check',
+        'update-workflow', 'install-hooks', 'force', 'staged', 'json', 'skip-quality-gate', 'skip-ops-check', 'dry-run',
       ]);
       if (flagKeys.has(key)) value = true;
       else if (rest[i + 1] !== undefined) value = rest[++i];
@@ -616,6 +651,8 @@ async function main(argv) {
       '  baynex-harness quality-gate --target <dir> [--staged] [--base <git-ref>] [--json]',
       '  baynex-harness ops-init --target <dir> [--stack cloudflare-d1|firebase-firestore|sql-backend] [--service <name>] [--force]',
       '  baynex-harness ops-check --target <dir> [--staged] [--base <git-ref>] [--json]',
+      '  baynex-harness stash-stats --target <dir> [--since <days|ISO>] [--json]',
+      '  baynex-harness stash-prune --target <dir> [--ttl-days <n>] [--max-total-mb <n>] [--dry-run] [--json]',
       '  baynex-harness install-hooks --target <dir> [--force]',
     ].join('\n'));
     return;
@@ -692,6 +729,26 @@ async function main(argv) {
     });
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === 'stash-stats') {
+    const result = await computeStashStats({
+      cwd: target,
+      stashDir: opts['stash-dir'],
+      since: opts.since || null,
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (command === 'stash-prune') {
+    const result = await pruneStashDir({
+      cwd: target,
+      stashDir: opts['stash-dir'],
+      ttlDays: opts['ttl-days'] !== undefined ? Number(opts['ttl-days']) : undefined,
+      maxTotalMb: opts['max-total-mb'] !== undefined ? Number(opts['max-total-mb']) : undefined,
+      dryRun: Boolean(opts['dry-run']),
+    });
+    console.log(JSON.stringify(result, null, 2));
     return;
   }
   if (command === 'install-hooks') {

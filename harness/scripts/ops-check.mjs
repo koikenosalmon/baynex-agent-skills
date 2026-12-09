@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stashOutput } from './stash-run.mjs';
 
 export const OPS_MANIFEST_PATH = '.baynex/ops-automation.json';
 export const VALID_STACKS = Object.freeze([
@@ -40,6 +41,10 @@ const TEST_FIXTURE_SEGMENT = /(?:^|\/)(?:test|tests|__tests__|fixtures|e2e)\//i;
 const ALLOW_DESTRUCTIVE = /ops-check:allow-destructive\s+reason=\S+/i;
 const ALLOW_OPEN_RULE = /ops-check:allow-open-rule\s+reason=\S+/i;
 const ALLOW_SEED_FIXTURE = /ops-check:allow-seed-fixture/i;
+const ALLOW_FULL_SAMPLING = /ops-check:allow-full-sampling\s+reason=\S+/i;
+
+const WRANGLER_PRIMARY_RE = /^wrangler\.(?:toml|jsonc?)$/i;
+const WRANGLER_ANY_RE = /^wrangler(?:\.[^/]+)?\.(?:toml|jsonc?)$/i;
 
 const SAFE_EMAIL_DOMAIN = /@(?:example\.(?:com|org|net|invalid)|(?:[a-z0-9-]+\.)*(?:invalid|test|example|local|localhost))$/i;
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
@@ -161,8 +166,43 @@ export function validateOpsManifest(raw) {
   if (raw.observability && raw.observability.status !== 'not_applicable' && raw.observability.structuredLogging !== true) {
     warnings.push({ kind: 'structured_logging_disabled', file: OPS_MANIFEST_PATH, detail: 'enable_structured_json_logging' });
   }
+  if (raw.observability?.allowFullSampling !== undefined) {
+    const validAllow =
+      Array.isArray(raw.observability.allowFullSampling) &&
+      raw.observability.allowFullSampling.every((entry) => {
+        if (typeof entry === 'string') return Boolean(entry.trim());
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+        return (
+          typeof entry.file === 'string' &&
+          Boolean(entry.file.trim()) &&
+          typeof entry.reason === 'string' &&
+          Boolean(entry.reason.trim())
+        );
+      });
+    if (!validAllow) {
+      errors.push({
+        kind: 'invalid_ops_manifest',
+        file: OPS_MANIFEST_PATH,
+        detail: 'observability_allowFullSampling_invalid',
+      });
+    }
+  }
   if (raw.security && raw.security.status !== 'not_applicable' && raw.security.rateLimiting !== true) {
     warnings.push({ kind: 'rate_limiting_unconfigured', file: OPS_MANIFEST_PATH, detail: 'configure_rate_limiting' });
+  }
+  if (raw.security?.safeOutputsWorkflows !== undefined) {
+    const validWorkflows =
+      Array.isArray(raw.security.safeOutputsWorkflows) &&
+      raw.security.safeOutputsWorkflows.every(
+        (p) => typeof p === 'string' && /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/.test(p.trim()),
+      );
+    if (!validWorkflows) {
+      errors.push({
+        kind: 'invalid_ops_manifest',
+        file: OPS_MANIFEST_PATH,
+        detail: 'security_safeOutputsWorkflows_must_be_workflow_path_array',
+      });
+    }
   }
   if (raw.qualityGate !== undefined) {
     if (!raw.qualityGate || typeof raw.qualityGate !== 'object' || Array.isArray(raw.qualityGate)) {
@@ -323,7 +363,253 @@ export function scanSeedContent(relPath, text) {
   return { errors, warnings };
 }
 
-export function scanSecurityConfig(relPath, text) {
+function stripJsonCommentsAndTrailingCommas(text) {
+  let out = '';
+  let inStr = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inStr) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      if (i < text.length) out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        if (text[i] === '\n') out += '\n';
+        i++;
+      }
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+function parseTomlScalar(raw) {
+  const val = raw.trim();
+  if (val === 'true') return true;
+  if (val === 'false') return false;
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(val)) return Number(val);
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    return val.slice(1, -1);
+  }
+  return undefined;
+}
+
+function stripTomlInlineComment(line) {
+  let inDouble = false;
+  let inSingle = false;
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inDouble) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+    } else if (inSingle) {
+      if (ch === "'") inSingle = false;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function assignNestedObsField(scopes, scopeName, pathParts, value, line) {
+  let entry = scopes.get(scopeName);
+  if (!entry) {
+    entry = { scope: scopeName, line, obs: {} };
+    scopes.set(scopeName, entry);
+  }
+  if (pathParts.length === 1) {
+    entry.obs[pathParts[0]] = value;
+  } else if (pathParts.length === 2 && (pathParts[0] === 'logs' || pathParts[0] === 'traces')) {
+    if (!entry.obs[pathParts[0]] || typeof entry.obs[pathParts[0]] !== 'object') {
+      entry.obs[pathParts[0]] = {};
+    }
+    entry.obs[pathParts[0]][pathParts[1]] = value;
+  }
+}
+
+function parseTomlObservabilityScopes(text) {
+  const scopes = new Map();
+  let currentSection = '';
+  const lines = text.split(/\r?\n/);
+
+  const applyInlineTable = (scopeName, prefixParts, body, lineNo) => {
+    for (const pair of body.split(',')) {
+      const eq = pair.indexOf('=');
+      if (eq === -1) continue;
+      const k = pair.slice(0, eq).trim().replace(/^["']|["']$/g, '');
+      const v = parseTomlScalar(pair.slice(eq + 1));
+      if (k && v !== undefined) {
+        assignNestedObsField(scopes, scopeName, [...prefixParts, ...k.split('.')], v, lineNo);
+      }
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    const cleaned = stripTomlInlineComment(lines[i]).trim();
+    if (!cleaned) continue;
+
+    const secMatch = /^\[([^\[\]]+)\]$/.exec(cleaned);
+    if (secMatch) {
+      currentSection = secMatch[1].trim();
+      const obsSec = /^(?:env\.([A-Za-z0-9_-]+)\.)?observability(?:\.(logs|traces))?$/.exec(currentSection);
+      if (obsSec) {
+        const scopeName = obsSec[1] ? `env.${obsSec[1]}` : 'root';
+        if (!scopes.has(scopeName)) scopes.set(scopeName, { scope: scopeName, line: lineNo, obs: {} });
+        if (obsSec[2]) {
+          const target = scopes.get(scopeName);
+          if (!target.obs[obsSec[2]]) target.obs[obsSec[2]] = {};
+        }
+      }
+      continue;
+    }
+
+    const eq = cleaned.indexOf('=');
+    if (eq === -1) continue;
+    const rawKey = cleaned.slice(0, eq).trim();
+    const rawVal = cleaned.slice(eq + 1).trim();
+    const fullKey = currentSection ? `${currentSection}.${rawKey}` : rawKey;
+    const keyMatch = /^(?:env\.([A-Za-z0-9_-]+)\.)?observability(?:\.(.+))?$/.exec(fullKey);
+    if (!keyMatch) continue;
+
+    const scopeName = keyMatch[1] ? `env.${keyMatch[1]}` : 'root';
+    const subPath = keyMatch[2] ? keyMatch[2].split('.').map((s) => s.trim()).filter(Boolean) : [];
+    const inlineMatch = /^\{([\s\S]*)\}$/.exec(rawVal);
+    if (inlineMatch) {
+      applyInlineTable(scopeName, subPath, inlineMatch[1], lineNo);
+    } else if (subPath.length > 0) {
+      const parsedVal = parseTomlScalar(rawVal);
+      if (parsedVal !== undefined) {
+        assignNestedObsField(scopes, scopeName, subPath, parsedVal, lineNo);
+      }
+    }
+  }
+  return [...scopes.values()];
+}
+
+function parseJsonObservabilityScopes(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(text));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+  const scopes = [];
+  const obsLineMatch = /"observability"\s*:/.exec(text);
+  const rootLine = obsLineMatch ? lineNumberAt(text, obsLineMatch.index) : undefined;
+  if (parsed.observability && typeof parsed.observability === 'object' && !Array.isArray(parsed.observability)) {
+    scopes.push({ scope: 'root', line: rootLine, obs: parsed.observability });
+  }
+  if (parsed.env && typeof parsed.env === 'object' && !Array.isArray(parsed.env)) {
+    for (const [envName, envCfg] of Object.entries(parsed.env)) {
+      if (envCfg?.observability && typeof envCfg.observability === 'object' && !Array.isArray(envCfg.observability)) {
+        scopes.push({ scope: `env.${envName}`, line: rootLine, obs: envCfg.observability });
+      }
+    }
+  }
+  return scopes;
+}
+
+export function scanWranglerObservability(relPath, text, { allowFullSamplingFiles = null } = {}) {
+  const warnings = [];
+  const base = basename(relPath).toLowerCase();
+  if (!WRANGLER_ANY_RE.test(base)) return { warnings };
+
+  const allowAnnotated =
+    ALLOW_FULL_SAMPLING.test(text) ||
+    Boolean(allowFullSamplingFiles && allowFullSamplingFiles.has(relPath));
+
+  const isToml = base.endsWith('.toml');
+  const scopes = isToml ? parseTomlObservabilityScopes(text) : parseJsonObservabilityScopes(text);
+  if (!Array.isArray(scopes)) return { warnings };
+
+  for (const { scope, line, obs } of scopes) {
+    if (!obs || typeof obs !== 'object') continue;
+    if (allowAnnotated) continue;
+
+    const scopeLabel = scope === 'root' ? '' : `[${scope}] `;
+    const logs = obs.logs && typeof obs.logs === 'object' ? obs.logs : null;
+    const traces = obs.traces && typeof obs.traces === 'object' ? obs.traces : null;
+
+    const logsActive =
+      (obs.enabled === true && logs?.enabled !== false) ||
+      (logs?.enabled === true && obs.enabled !== false);
+    const logsPersisted = logs?.persist !== false;
+
+    if (logsActive && logsPersisted) {
+      const effectiveRate =
+        typeof logs?.head_sampling_rate === 'number'
+          ? logs.head_sampling_rate
+          : typeof obs.head_sampling_rate === 'number'
+            ? obs.head_sampling_rate
+            : null;
+
+      if (effectiveRate === null) {
+        warnings.push({
+          kind: 'worker_observability_full_sampling',
+          file: relPath,
+          ...(line ? { line } : {}),
+          detail: `${scopeLabel}observability_enabled_without_head_sampling_rate_defaults_to_1.0 (set head_sampling_rate <= 0.1 or annotate ops-check:allow-full-sampling reason=...)`,
+        });
+      } else if (effectiveRate >= 1) {
+        warnings.push({
+          kind: 'worker_observability_full_sampling',
+          file: relPath,
+          ...(line ? { line } : {}),
+          detail: `${scopeLabel}observability_head_sampling_rate_is_full_${effectiveRate} (set head_sampling_rate <= 0.1 or annotate ops-check:allow-full-sampling reason=...)`,
+        });
+      }
+    }
+
+    const tracesActive = traces?.enabled === true && obs.enabled !== false;
+    const tracesPersisted = traces?.persist !== false;
+    if (tracesActive && tracesPersisted) {
+      const traceRate =
+        typeof traces.head_sampling_rate === 'number'
+          ? traces.head_sampling_rate
+          : typeof obs.head_sampling_rate === 'number'
+            ? obs.head_sampling_rate
+            : null;
+      if (traceRate === null || traceRate >= 1) {
+        warnings.push({
+          kind: 'worker_observability_full_sampling',
+          file: relPath,
+          ...(line ? { line } : {}),
+          detail: `${scopeLabel}observability_traces_full_sampling_${traceRate ?? 'default_1.0'} (set traces.head_sampling_rate <= 0.1 or annotate ops-check:allow-full-sampling reason=...)`,
+        });
+      }
+    }
+  }
+
+  return { warnings };
+}
+
+export function scanSecurityConfig(relPath, text, { allowFullSamplingFiles = null } = {}) {
   const errors = [];
   const warnings = [];
   const base = basename(relPath).toLowerCase();
@@ -347,13 +633,18 @@ export function scanSecurityConfig(relPath, text) {
     }
   }
 
-  if (/^wrangler\.(?:toml|jsonc?)$/i.test(base)) {
+  if (WRANGLER_PRIMARY_RE.test(base)) {
     if (!/\bobservability\b/i.test(text)) {
       warnings.push({ kind: 'worker_observability_not_configured', file: relPath, detail: 'configure_worker_observability' });
     }
     if (!/\bratelimits\b/i.test(text)) {
       warnings.push({ kind: 'worker_ratelimits_not_configured', file: relPath, detail: 'consider_worker_ratelimits' });
     }
+  }
+
+  if (WRANGLER_ANY_RE.test(base)) {
+    const obsRes = scanWranglerObservability(relPath, text, { allowFullSamplingFiles });
+    warnings.push(...obsRes.warnings);
   }
 
   if (/\.(?:[cm]?[jt]sx?|py|go|dart)$/i.test(base) && !TEST_FIXTURE_SEGMENT.test(relPath)) {
@@ -365,6 +656,298 @@ export function scanSecurityConfig(relPath, text) {
         file: relPath,
         detail: 'wildcard_cors_origin_paired_with_credentials',
       });
+    }
+  }
+
+  return { errors, warnings };
+}
+
+const SAFE_OUTPUTS_MARKER_RE = /^\s*#\s*baynex-safe-outputs\s*:\s*true\b/im;
+const SAFE_OUTPUTS_VALIDATOR_REF_RE = /safe-outputs-validator\.mjs\b/;
+const SAFE_OUTPUTS_ROLE_RE = /^\s*#\s*baynex-safe-outputs-role\s*:\s*(analyze|apply|context)\b/i;
+const ANALYZE_JOB_NAME_RE = /^(?:agent-analyze|analyze|ai-analyze|infer|agent-infer)(?:-|$)/i;
+const APPLY_JOB_NAME_RE = /^(?:safe-outputs-apply|apply-safe-outputs|safe-outputs)(?:-|$)/i;
+const AI_INFERENCE_SECRET_RE = /^(?:BAYNEX_)?(?:GEMINI|OPENAI|ANTHROPIC)_API_KEY$/;
+const FORBIDDEN_ANALYZE_WRITE_SECRET_RE = /(?:CLOUDFLARE_API_TOKEN|GITHUB_APP_PRIVATE_KEY|CREDENTIALS_KEY|DATA_KEY|NPM_TOKEN|NODE_AUTH_TOKEN|AWS_SECRET_ACCESS_KEY|DEPLOY_KEY|GH_PAT|GITHUB_PAT|SLACK_WEBHOOK|RECOVERY_AUTHORITY_SECRET|SIGNING_KEY)/i;
+
+function parsePermissionsBlock(lines, startIndex, baseIndent) {
+  const header = lines[startIndex];
+  const inlineMatch = header.match(/^\s*permissions\s*:\s*(\S+.*?)\s*(?:#.*)?$/);
+  if (inlineMatch) {
+    const rawVal = inlineMatch[1].trim();
+    if (rawVal === '{}') return { scalar: null, map: {}, endIndex: startIndex };
+    return { scalar: rawVal, map: null, endIndex: startIndex };
+  }
+  const map = {};
+  let idx = startIndex + 1;
+  while (idx < lines.length) {
+    const line = lines[idx];
+    if (!line.trim() || /^\s*#/.test(line)) {
+      idx += 1;
+      continue;
+    }
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent <= baseIndent) break;
+    const entry = line.match(/^\s*([A-Za-z0-9_-]+)\s*:\s*([A-Za-z0-9_-]+)/);
+    if (entry) {
+      map[entry[1]] = entry[2];
+    }
+    idx += 1;
+  }
+  return { scalar: null, map, endIndex: idx - 1 };
+}
+
+function parseNeedsList(lines, startIndex, baseIndent) {
+  const header = lines[startIndex];
+  const inlineMatch = header.match(/^\s*needs\s*:\s*(.+?)\s*(?:#.*)?$/);
+  if (inlineMatch) {
+    const raw = inlineMatch[1].trim();
+    if (raw.startsWith('[') && raw.endsWith(']')) {
+      return raw
+        .slice(1, -1)
+        .split(',')
+        .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
+        .filter(Boolean);
+    }
+    return [raw.replace(/^['"]|['"]$/g, '')].filter(Boolean);
+  }
+  const needs = [];
+  let idx = startIndex + 1;
+  while (idx < lines.length) {
+    const line = lines[idx];
+    if (!line.trim() || /^\s*#/.test(line)) {
+      idx += 1;
+      continue;
+    }
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (indent <= baseIndent) break;
+    const item = line.match(/^\s*-\s*([A-Za-z0-9_-]+)/);
+    if (item) needs.push(item[1]);
+    idx += 1;
+  }
+  return needs;
+}
+
+function parseWorkflowStructure(yamlText) {
+  const lines = String(yamlText || '').split(/\r?\n/);
+  let topPermissions = null;
+  let jobsStart = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^permissions\s*:/.test(line)) {
+      const parsed = parsePermissionsBlock(lines, i, 0);
+      topPermissions = parsed.scalar !== null ? { scalar: parsed.scalar } : { map: parsed.map };
+      i = parsed.endIndex;
+      continue;
+    }
+    if (/^jobs\s*:\s*(?:#.*)?$/.test(line)) {
+      jobsStart = i + 1;
+      break;
+    }
+  }
+
+  const jobs = [];
+  if (jobsStart !== -1) {
+    let jobIndent = null;
+    let pendingRole = null;
+    let current = null;
+
+    const flush = () => {
+      if (current) jobs.push(current);
+      current = null;
+    };
+
+    for (let i = jobsStart; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!line.trim()) continue;
+      const roleComment = line.match(SAFE_OUTPUTS_ROLE_RE);
+      if (roleComment) {
+        const indent = line.match(/^(\s*)/)[1].length;
+        if (current && jobIndent !== null && indent > jobIndent) {
+          current.role = roleComment[1].toLowerCase();
+        } else {
+          pendingRole = roleComment[1].toLowerCase();
+        }
+        continue;
+      }
+      if (/^\s*#/.test(line)) continue;
+
+      const indent = line.match(/^(\s*)/)[1].length;
+      if (indent === 0) {
+        flush();
+        break;
+      }
+      if (jobIndent === null) {
+        jobIndent = indent;
+      }
+      if (indent === jobIndent) {
+        const jobMatch = line.match(/^\s*([A-Za-z0-9_-]+)\s*:\s*(?:#.*)?$/);
+        if (jobMatch) {
+          flush();
+          current = {
+            id: jobMatch[1],
+            line: i + 1,
+            role: pendingRole,
+            permissions: null,
+            needs: [],
+            secrets: new Set(),
+            rawLines: [],
+          };
+          pendingRole = null;
+          continue;
+        }
+      }
+
+      if (current) {
+        current.rawLines.push(line);
+        for (const secMatch of line.matchAll(/\bsecrets\.([A-Za-z0-9_]+)\b/g)) {
+          current.secrets.add(secMatch[1]);
+        }
+        const propIndent = line.match(/^(\s*)/)[1].length;
+        if (propIndent === jobIndent + 2) {
+          if (/^\s*permissions\s*:/.test(line)) {
+            const parsed = parsePermissionsBlock(lines, i, propIndent);
+            current.permissions = parsed.scalar !== null ? { scalar: parsed.scalar } : { map: parsed.map };
+            i = parsed.endIndex;
+          } else if (/^\s*needs\s*:/.test(line)) {
+            current.needs.push(...parseNeedsList(lines, i, propIndent));
+          }
+        }
+      }
+    }
+    flush();
+  }
+
+  return { topPermissions, jobs };
+}
+
+function isStrictContentsReadOnly(perm) {
+  if (!perm || (perm.scalar !== undefined && perm.scalar !== null)) return false;
+  const map = perm.map;
+  if (!map || typeof map !== 'object') return false;
+  const keys = Object.keys(map);
+  return keys.length === 1 && keys[0] === 'contents' && map.contents === 'read';
+}
+
+function hasWritePermission(perm) {
+  if (!perm) return false;
+  if (perm.scalar === 'write-all') return true;
+  if (!perm.map) return false;
+  return Object.values(perm.map).some((level) => level === 'write');
+}
+
+export function isSafeOutputsWorkflow(relPath, yamlText, declaredWorkflows = []) {
+  const norm = String(relPath || '').replace(/^\.\/+/, '');
+  if (!/^\.github\/workflows\/[^/]+\.ya?ml$/i.test(norm)) return false;
+  if (Array.isArray(declaredWorkflows) && declaredWorkflows.includes(norm)) return true;
+  return SAFE_OUTPUTS_MARKER_RE.test(yamlText) || SAFE_OUTPUTS_VALIDATOR_REF_RE.test(yamlText);
+}
+
+/**
+ * Static permission & role separation check for GitHub Agentic Workflows style Safe Outputs workflows.
+ * Only scans workflows opted into Safe Outputs (via marker, validator reference, or ops manifest);
+ * non-target workflows are intentionally left untouched.
+ */
+export function scanSafeOutputsWorkflow(relPath, yamlText) {
+  const errors = [];
+  const warnings = [];
+  const { topPermissions, jobs } = parseWorkflowStructure(yamlText);
+
+  if (!topPermissions) {
+    errors.push({
+      kind: 'safe_outputs_missing_top_level_permissions',
+      file: relPath,
+      line: 1,
+      detail: 'declare top-level permissions: { contents: read } on Safe Outputs workflows',
+    });
+  } else if (hasWritePermission(topPermissions)) {
+    errors.push({
+      kind: 'safe_outputs_top_level_write_permission',
+      file: relPath,
+      line: 1,
+      detail: 'top-level permissions must not grant write access; scope write permissions strictly to the apply job',
+    });
+  }
+
+  const analyzeJobs = jobs.filter(
+    (job) =>
+      job.role === 'analyze' ||
+      (!job.role && ANALYZE_JOB_NAME_RE.test(job.id)),
+  );
+  const applyJobs = jobs.filter(
+    (job) =>
+      job.role === 'apply' ||
+      (!job.role && APPLY_JOB_NAME_RE.test(job.id)),
+  );
+
+  if (analyzeJobs.length === 0) {
+    errors.push({
+      kind: 'safe_outputs_missing_analyze_job',
+      file: relPath,
+      detail: 'Safe Outputs workflow must define a read-only analyze job (e.g. agent-analyze)',
+    });
+  }
+  if (applyJobs.length === 0) {
+    errors.push({
+      kind: 'safe_outputs_missing_apply_job',
+      file: relPath,
+      detail: 'Safe Outputs workflow must define a separate safe-outputs-apply job',
+    });
+  }
+
+  const analyzeIds = new Set(analyzeJobs.map((j) => j.id));
+
+  for (const job of analyzeJobs) {
+    const effective = job.permissions || topPermissions;
+    if (!isStrictContentsReadOnly(effective)) {
+      errors.push({
+        kind: 'safe_outputs_analyze_excessive_permissions',
+        file: relPath,
+        line: job.line,
+        detail: `analyze job '${job.id}' must restrict permissions strictly to { contents: read }`,
+      });
+    }
+    for (const secretName of job.secrets) {
+      if (FORBIDDEN_ANALYZE_WRITE_SECRET_RE.test(secretName)) {
+        errors.push({
+          kind: 'safe_outputs_analyze_write_secret',
+          file: relPath,
+          line: job.line,
+          detail: `analyze job '${job.id}' must not receive write/deploy secret '${secretName}'`,
+        });
+      }
+    }
+  }
+
+  for (const job of applyJobs) {
+    const hasAnalyzeDep = job.needs.some((dep) => analyzeIds.has(dep));
+    if (analyzeJobs.length > 0 && !hasAnalyzeDep) {
+      errors.push({
+        kind: 'safe_outputs_apply_missing_needs',
+        file: relPath,
+        line: job.line,
+        detail: `apply job '${job.id}' must declare needs referencing an analyze job`,
+      });
+    }
+    const rawBody = job.rawLines.join('\n');
+    if (!SAFE_OUTPUTS_VALIDATOR_REF_RE.test(rawBody)) {
+      errors.push({
+        kind: 'safe_outputs_apply_missing_validator',
+        file: relPath,
+        line: job.line,
+        detail: `apply job '${job.id}' must invoke safe-outputs-validator.mjs before external writes`,
+      });
+    }
+    for (const secretName of job.secrets) {
+      if (AI_INFERENCE_SECRET_RE.test(secretName)) {
+        errors.push({
+          kind: 'safe_outputs_apply_ai_secret',
+          file: relPath,
+          line: job.line,
+          detail: `apply job '${job.id}' must not receive AI inference secret '${secretName}'`,
+        });
+      }
     }
   }
 
@@ -431,6 +1014,12 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
   const files = collectFiles(repoRoot, { staged, base });
   const migrationDirs = Array.isArray(manifest?.migrations?.directories) ? manifest.migrations.directories : null;
   const seedDirs = Array.isArray(manifest?.seeding?.directories) ? manifest.seeding.directories : null;
+  const allowFullSamplingFiles = new Set(
+    (Array.isArray(manifest?.observability?.allowFullSampling) ? manifest.observability.allowFullSampling : [])
+      .map((entry) => (typeof entry === 'string' ? entry.trim() : typeof entry?.file === 'string' ? entry.file.trim() : ''))
+      .map((p) => p.replace(/^\.\/+/, ''))
+      .filter(Boolean),
+  );
   const legacyBaselineUntil = !staged && !base && typeof manifest?.migrations?.legacyBaselineUntil === 'string'
     ? manifest.migrations.legacyBaselineUntil
     : null;
@@ -439,6 +1028,10 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
   let baselineSkipped = 0;
   let checkedSeeds = 0;
   let checkedSecurityFiles = 0;
+  let checkedSafeOutputsWorkflows = 0;
+  const declaredSafeOutputsWorkflows = Array.isArray(manifest?.security?.safeOutputsWorkflows)
+    ? manifest.security.safeOutputsWorkflows
+    : [];
 
   const diffOrSmallRepo = staged || Boolean(base) || files.length <= 250;
   const CORS_ENTRYPOINT_FILE = /(?:^|\/)(?:worker|cloudflare-worker|server|index|main|app|http|cors|middleware|gateway|routes|api)[^/]*\.(?:[cm]?[jt]sx?|py|go|dart)$/i;
@@ -480,7 +1073,7 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
     const baseName = basename(rel).toLowerCase();
     const isConfigSecurityTarget =
       !TEST_FIXTURE_SEGMENT.test(rel) &&
-      (baseName === 'firestore.rules' || rel.endsWith('.rules') || /^wrangler\.(?:toml|jsonc?)$/i.test(baseName));
+      (baseName === 'firestore.rules' || rel.endsWith('.rules') || WRANGLER_ANY_RE.test(baseName));
     const isCorsTarget =
       !TEST_FIXTURE_SEGMENT.test(rel) &&
       (diffOrSmallRepo
@@ -489,12 +1082,34 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
 
     if (isConfigSecurityTarget || isCorsTarget) {
       const text = readFileSync(abs, 'utf8');
-      const res = scanSecurityConfig(rel, text);
+      const res = scanSecurityConfig(rel, text, { allowFullSamplingFiles });
       if (isConfigSecurityTarget) {
         checkedSecurityFiles++;
       }
       errors.push(...res.errors);
       warnings.push(...res.warnings);
+    }
+
+    if (/^\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)) {
+      const text = readFileSync(abs, 'utf8');
+      if (isSafeOutputsWorkflow(rel, text, declaredSafeOutputsWorkflows)) {
+        checkedSafeOutputsWorkflows++;
+        const res = scanSafeOutputsWorkflow(rel, text);
+        errors.push(...res.errors);
+        warnings.push(...res.warnings);
+      }
+    }
+  }
+
+  if (!staged && !base) {
+    for (const wfPath of declaredSafeOutputsWorkflows) {
+      if (!existsSync(resolve(repoRoot, wfPath))) {
+        errors.push({
+          kind: 'safe_outputs_declared_workflow_missing',
+          file: wfPath,
+          detail: 'workflow declared in .baynex/ops-automation.json security.safeOutputsWorkflows does not exist',
+        });
+      }
     }
   }
 
@@ -516,6 +1131,7 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
       baselineSkipped,
       checkedSeeds,
       checkedSecurityFiles,
+      checkedSafeOutputsWorkflows,
     },
     errors,
     warnings,
@@ -523,11 +1139,14 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
 }
 
 function parseCliArgs(args) {
-  const options = { target: process.cwd(), staged: false, base: null, json: false, help: false };
+  const options = { target: process.cwd(), staged: false, base: null, json: false, stash: false, stashDir: null, help: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--staged') options.staged = true;
     else if (arg === '--json') options.json = true;
+    else if (arg === '--stash') options.stash = true;
+    else if (arg === '--stash-dir' && args[i + 1]) options.stashDir = args[++i];
+    else if (arg.startsWith('--stash-dir=')) options.stashDir = arg.slice('--stash-dir='.length);
     else if (arg === '--target' && args[i + 1]) options.target = args[++i];
     else if (arg.startsWith('--target=')) options.target = arg.slice('--target='.length);
     else if (arg === '--base' && args[i + 1]) options.base = args[++i];
@@ -551,10 +1170,46 @@ if (isCliEntrypoint(import.meta.url)) {
   try {
     const options = parseCliArgs(process.argv.slice(2));
     if (options.help) {
-      console.log('Usage: ops-check.mjs [--target <dir>] [--staged] [--base <git-ref>] [--json]');
+      console.log('Usage: ops-check.mjs [--target <dir>] [--staged] [--base <git-ref>] [--json] [--stash] [--stash-dir <dir>]');
     } else {
+      const startedAt = Date.now();
       const result = await runOpsCheck(options);
-      if (options.json) {
+      const exitCode = result.ok ? 0 : 1;
+      if (options.stash) {
+        let rendered;
+        if (options.json) {
+          rendered = `${JSON.stringify(result, null, 2)}\n`;
+        } else {
+          const lines = [];
+          if (result.ok) {
+            lines.push(
+              `ops-check ok (mode=${result.mode}, migrations=${result.summary.checkedMigrations}, baselineSkipped=${result.summary.baselineSkipped}, seeds=${result.summary.checkedSeeds}, warnings=${result.summary.warnings})`,
+            );
+          } else {
+            lines.push(`ops-check failed (${result.errors.length} error(s), ${result.warnings.length} warning(s)):`);
+            for (const item of result.errors) {
+              const loc = item.line ? `${item.file}:${item.line}` : item.file;
+              lines.push(`  [ERROR:${item.kind}] ${loc} - ${item.detail}`);
+            }
+          }
+          for (const item of result.warnings) {
+            const loc = item.line ? `${item.file}:${item.line}` : item.file;
+            lines.push(`  [WARN:${item.kind}] ${loc} - ${item.detail}`);
+          }
+          rendered = `${lines.join('\n')}\n`;
+        }
+        const stashed = await stashOutput({
+          output: rendered,
+          label: options.json ? 'ops-check-json' : 'ops-check',
+          command: `ops-check.mjs ${process.argv.slice(2).join(' ')}`.trim(),
+          exitCode,
+          durationMs: Date.now() - startedAt,
+          cwd: resolve(options.target),
+          ...(options.stashDir ? { stashDir: options.stashDir } : {}),
+          ext: options.json ? 'json' : 'log',
+        });
+        process.stdout.write(stashed.stdout);
+      } else if (options.json) {
         console.log(JSON.stringify(result, null, 2));
       } else {
         if (result.ok) {
@@ -573,7 +1228,7 @@ if (isCliEntrypoint(import.meta.url)) {
           console.warn(`  [WARN:${item.kind}] ${loc} - ${item.detail}`);
         }
       }
-      process.exitCode = result.ok ? 0 : 1;
+      process.exitCode = exitCode;
     }
   } catch (error) {
     console.error(JSON.stringify({ ok: false, error: error.message }));
