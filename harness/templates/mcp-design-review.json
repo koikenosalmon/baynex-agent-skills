@@ -3,12 +3,7 @@
     "baynex-design-review": {
       "command": "node",
       "args": [
-        "<path-to-baynex-checkout>/scripts/mcp/local-mcp-bridge.mjs",
-        "--client",
-        "claude",
-        "--profile",
-        "work-exec",
-        "serve"
+        ".baynex/harness/scripts/design-review-mcp.mjs"
       ],
       "env": {
         "BAYNEX_MCP_ENDPOINT": "<your-baynex-mcp-endpoint>",
@@ -17,8 +12,8 @@
     }
   },
   "_notes": [
-    "For Claude Code / Codex / Antigravity / Orca stdio MCP clients, adjust --client (claude|codex) and <path-to-baynex-checkout>.",
-    "Never put real tokens or secrets in this template; store BAYNEX_WORK_EXEC_TOKEN and Access credentials in ~/.config/baynex/work-exec.env (chmod 600) or shell environment.",
-    "This work-exec profile exposes review_design and list_design_reviews while keeping Baynex specification tools isolated."
+    "Zero-dependency standalone stdio MCP server; requires no local Baynex checkout (also invocable via `node .baynex/harness/scripts/design-review.mjs --serve-mcp`).",
+    "Exposes only review_design (supporting local imagePaths / imageFiles with automatic Base64 encoding, inline images, mediaIds, code, diff) and list_design_reviews while keeping Baynex specification tools isolated.",
+    "Never put real tokens or secrets in this template; store BAYNEX_WORK_EXEC_TOKEN and Access credentials in ~/.config/baynex/work-exec.env (chmod 600) or shell environment."
   ]
 }

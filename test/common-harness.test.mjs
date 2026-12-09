@@ -360,11 +360,51 @@ test('non-Baynex virtual repo UI/UX self-review kit: init -> sync -> check -> se
   assert.match(designHelpOut, /Usage: design-review\.mjs/);
   assert.match(designHelpOut, /--image <path>/);
   assert.match(designHelpOut, /--stage <stage>/);
+  assert.match(designHelpOut, /--serve-mcp/);
+
+  const syncedDesignMcp = join(target, '.baynex/harness/scripts/design-review-mcp.mjs');
+  const designMcpInfo = await stat(syncedDesignMcp);
+  assert.ok(designMcpInfo.isFile(), 'synced design-review-mcp.mjs missing');
+  assert.notEqual(designMcpInfo.mode & 0o111, 0, 'synced design-review-mcp.mjs must preserve executable bit');
+
+  const designMcpHelpOut = execFileSync(process.execPath, [syncedDesignMcp, '--help'], {
+    cwd: target,
+    encoding: 'utf8',
+  });
+  assert.match(designMcpHelpOut, /Usage: design-review-mcp\.mjs/);
+  assert.match(designMcpHelpOut, /review_design/);
+  assert.match(designMcpHelpOut, /list_design_reviews/);
+
+  const mcpProbe = spawnSync(
+    process.execPath,
+    [syncedDesignMcp],
+    {
+      cwd: target,
+      input: [
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } }),
+        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+        '',
+      ].join('\n'),
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(mcpProbe.status, 0, mcpProbe.stderr);
+  const mcpResponses = mcpProbe.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  const toolsList = mcpResponses.find((r) => r.id === 2)?.result?.tools || [];
+  const reviewTool = toolsList.find((tool) => tool.name === 'review_design');
+  assert.ok(reviewTool, 'design-review-mcp.mjs must expose review_design');
+  assert.ok(toolsList.some((tool) => tool.name === 'list_design_reviews'), 'design-review-mcp.mjs must expose list_design_reviews');
+  assert.ok(reviewTool.inputSchema?.properties?.imagePaths, 'review_design schema must expose imagePaths');
+  assert.ok(reviewTool.inputSchema?.properties?.imageFiles, 'review_design schema must expose imageFiles');
 
   const syncedMcpTpl = JSON.parse(
     await readFile(join(target, '.baynex/harness/templates/mcp-design-review.json'), 'utf8'),
   );
-  assert.ok(syncedMcpTpl.mcpServers['baynex-design-review'], 'synced mcp-design-review.json missing server entry');
+  assert.equal(
+    syncedMcpTpl.mcpServers['baynex-design-review']?.args?.[0],
+    '.baynex/harness/scripts/design-review-mcp.mjs',
+    'synced mcp-design-review.json must invoke standalone design-review-mcp.mjs',
+  );
 
   for (const guideRel of [
     '.baynex/harness/DESIGN_REVIEW_MCP.md',

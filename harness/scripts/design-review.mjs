@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { readFileSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
-import { realpathSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_WORK_EXEC_ENV_FILE = join(homedir(), '.config/baynex/work-exec.env');
@@ -12,7 +13,136 @@ export const MAX_IMAGE_BYTES = 2_500_000;
 export const MAX_TOTAL_IMAGE_BYTES = 5_000_000;
 export const MAX_CODE_CHARS = 60_000;
 export const MAX_DIFF_CHARS = 60_000;
+export const MAX_CONTEXT_CHARS = 4_000;
+export const MAX_NOTES_CHARS = 4_000;
+export const MAX_RULES = 20;
+export const MAX_RULE_CHARS = 300;
 export const VALID_STAGES = Object.freeze(['mockup', 'screenshot', 'ui_diff', 'wireframe']);
+export const VALID_IMAGE_ROLES = Object.freeze(['mockup', 'screenshot', 'before', 'after', 'reference']);
+export const DESIGN_REVIEW_MCP_SERVER_INFO = Object.freeze({
+  name: 'baynex-design-review',
+  version: '1.0.0',
+});
+const ALLOWED_STDIO_TOOLS = Object.freeze(new Set(['review_design', 'list_design_reviews']));
+const SUPPORTED_MCP_PROTOCOL_VERSIONS = Object.freeze([
+  '2024-11-05',
+  '2025-03-26',
+  '2025-06-18',
+  '2025-11-25',
+]);
+
+const SAFE_ID_SCHEMA = Object.freeze({
+  type: 'string',
+  minLength: 1,
+  maxLength: 128,
+  pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$',
+});
+const MEDIA_ID_SCHEMA = Object.freeze({
+  type: 'string',
+  minLength: 40,
+  maxLength: 40,
+  pattern: '^rma-[0-9a-f-]{36}$',
+});
+const REVIEW_ID_SCHEMA = Object.freeze({
+  type: 'string',
+  minLength: 40,
+  maxLength: 40,
+  pattern: '^drv-[0-9a-f-]{36}$',
+});
+
+export const DESIGN_REVIEW_STDIO_MCP_TOOLS = Object.freeze([
+  {
+    name: 'review_design',
+    description: 'Run an independent multimodal judgment-AI design review outside CI for any project before showing mockups, wireframes, screenshots, or UI code to the owner. Accepts local image file paths via imagePaths (or imageFiles with metadata) and Base64-encodes them locally before calling Baynex MCP.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        projectId: SAFE_ID_SCHEMA,
+        projectName: { type: 'string', minLength: 1, maxLength: 120 },
+        workItemId: SAFE_ID_SCHEMA,
+        screenName: { type: 'string', minLength: 1, maxLength: 160 },
+        stage: { type: 'string', enum: [...VALID_STAGES] },
+        targetAudience: { type: 'string', minLength: 1, maxLength: 1000 },
+        screenPurpose: { type: 'string', minLength: 1, maxLength: 1500 },
+        designContext: { type: 'string', minLength: 1, maxLength: MAX_CONTEXT_CHARS },
+        projectRules: {
+          type: 'array',
+          maxItems: MAX_RULES,
+          items: { type: 'string', minLength: 1, maxLength: MAX_RULE_CHARS },
+        },
+        notes: { type: 'string', minLength: 1, maxLength: MAX_NOTES_CHARS },
+        imagePaths: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_IMAGES,
+          description: 'Local PNG/JPEG/WebP file paths (read and Base64-encoded locally by this stdio MCP server before forwarding).',
+          items: { type: 'string', minLength: 1, maxLength: 1000 },
+        },
+        imageFiles: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_IMAGES,
+          description: 'Local PNG/JPEG/WebP file specifications with optional screenName, viewport, caption, label, and role metadata.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['path'],
+            properties: {
+              path: { type: 'string', minLength: 1, maxLength: 1000 },
+              screenName: { type: 'string', minLength: 1, maxLength: 160 },
+              viewport: { type: 'string', minLength: 1, maxLength: 80 },
+              caption: { type: 'string', minLength: 1, maxLength: 400 },
+              label: { type: 'string', minLength: 1, maxLength: 160 },
+              role: { type: 'string', enum: [...VALID_IMAGE_ROLES] },
+            },
+          },
+        },
+        images: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_IMAGES,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              dataUrl: { type: 'string', minLength: 32, maxLength: 3_600_000 },
+              dataBase64: { type: 'string', minLength: 16, maxLength: 3_500_000 },
+              contentType: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp'] },
+              label: { type: 'string', minLength: 1, maxLength: 160 },
+              filename: { type: 'string', minLength: 1, maxLength: 160 },
+              viewport: { type: 'string', minLength: 1, maxLength: 80 },
+              role: { type: 'string', enum: [...VALID_IMAGE_ROLES] },
+            },
+          },
+        },
+        mediaIds: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_IMAGES,
+          items: MEDIA_ID_SCHEMA,
+        },
+        includeWorkItemMedia: { type: 'boolean' },
+        code: { type: 'string', minLength: 1, maxLength: MAX_CODE_CHARS },
+        diff: { type: 'string', minLength: 1, maxLength: MAX_DIFF_CHARS },
+      },
+    },
+  },
+  {
+    name: 'list_design_reviews',
+    description: 'List recent judgment-AI design review audit records by reviewId, workItemId, or projectId to verify pass status and review findings.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        reviewId: REVIEW_ID_SCHEMA,
+        projectId: SAFE_ID_SCHEMA,
+        workItemId: SAFE_ID_SCHEMA,
+        limit: { type: 'integer', minimum: 1, maximum: 20 },
+      },
+    },
+  },
+]);
 
 const EXT_TO_MIME = Object.freeze({
   '.png': 'image/png',
@@ -70,40 +200,179 @@ export function loadDesignReviewConfig(env = process.env) {
   return result;
 }
 
-export async function loadLocalImages(imageSpecs) {
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function estimateBase64Bytes(value) {
+  if (typeof value !== 'string' || !value) return 0;
+  const comma = value.indexOf(',');
+  const raw = comma >= 0 ? value.slice(comma + 1) : value;
+  const cleaned = raw.replace(/\s+/g, '');
+  if (!cleaned) return 0;
+  const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((cleaned.length * 3) / 4) - padding);
+}
+
+function normalizeImagePathSpec(spec, index) {
+  if (typeof spec === 'string') {
+    const trimmed = spec.trim();
+    if (!trimmed || trimmed.includes('\0')) {
+      throw new Error(`Invalid image path at index ${index}`);
+    }
+    return { path: trimmed };
+  }
+  if (!isPlainObject(spec) || typeof spec.path !== 'string') {
+    throw new Error(`Invalid image file specification at index ${index} (expected file path string or { path })`);
+  }
+  const trimmed = spec.path.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    throw new Error(`Invalid image path at index ${index}`);
+  }
+  const normalized = { path: trimmed };
+  if (typeof spec.label === 'string' && spec.label.trim()) normalized.label = spec.label.trim().slice(0, 160);
+  if (typeof spec.screenName === 'string' && spec.screenName.trim()) normalized.screenName = spec.screenName.trim().slice(0, 160);
+  if (typeof spec.viewport === 'string' && spec.viewport.trim()) normalized.viewport = spec.viewport.trim().slice(0, 80);
+  if (typeof spec.caption === 'string' && spec.caption.trim()) normalized.caption = spec.caption.trim().slice(0, 400);
+  if (typeof spec.role === 'string' && spec.role.trim()) {
+    const role = spec.role.trim();
+    if (!VALID_IMAGE_ROLES.includes(role)) {
+      throw new Error(`Invalid image role "${role}" at index ${index} (expected ${VALID_IMAGE_ROLES.join('|')})`);
+    }
+    normalized.role = role;
+  }
+  return normalized;
+}
+
+export async function loadLocalImages(imageSpecs, { existingCount = 0, existingBytes = 0 } = {}) {
   if (!Array.isArray(imageSpecs) || imageSpecs.length === 0) return [];
-  if (imageSpecs.length > MAX_IMAGES) {
-    throw new Error(`Too many images (${imageSpecs.length}); maximum is ${MAX_IMAGES}`);
+  if (existingCount + imageSpecs.length > MAX_IMAGES) {
+    throw new Error(`Too many images (${existingCount + imageSpecs.length}); maximum is ${MAX_IMAGES}`);
   }
   const images = [];
-  let totalBytes = 0;
-  for (const spec of imageSpecs) {
-    const filePath = typeof spec === 'string' ? spec : spec.path;
-    const abs = resolve(filePath);
-    const buffer = await readFile(abs);
-    const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-    if (bytes.byteLength > MAX_IMAGE_BYTES) {
-      throw new Error(`Image too large (${bytes.byteLength} bytes > ${MAX_IMAGE_BYTES}): ${filePath}`);
+  let totalBytes = existingBytes;
+  for (let i = 0; i < imageSpecs.length; i += 1) {
+    const spec = normalizeImagePathSpec(imageSpecs[i], i);
+    const abs = resolve(spec.path);
+    let info;
+    try {
+      info = await stat(abs);
+    } catch (error) {
+      throw new Error(`Cannot read image file "${spec.path}": ${error.code || error.message}`);
     }
-    totalBytes += bytes.byteLength;
+    if (!info.isFile()) {
+      throw new Error(`Image path is not a regular file: ${spec.path}`);
+    }
+    if (info.size <= 0) {
+      throw new Error(`Image file is empty: ${spec.path}`);
+    }
+    if (info.size > MAX_IMAGE_BYTES) {
+      throw new Error(`Image too large (${info.size} bytes > ${MAX_IMAGE_BYTES}): ${spec.path}`);
+    }
+    totalBytes += info.size;
     if (totalBytes > MAX_TOTAL_IMAGE_BYTES) {
       throw new Error(`Total image size exceeds ${MAX_TOTAL_IMAGE_BYTES} bytes`);
     }
+    const buffer = await readFile(abs);
+    const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    if (bytes.byteLength > MAX_IMAGE_BYTES) {
+      throw new Error(`Image too large (${bytes.byteLength} bytes > ${MAX_IMAGE_BYTES}): ${spec.path}`);
+    }
     const contentType = detectImageContentType(bytes, abs);
     if (!contentType) {
-      throw new Error(`Unsupported or invalid image file (expected PNG/JPEG/WebP): ${filePath}`);
+      throw new Error(`Unsupported or invalid image file (expected PNG/JPEG/WebP): ${spec.path}`);
     }
-    const label = (typeof spec === 'object' && spec.label) ? spec.label : basename(abs);
+    const label = (spec.label || spec.screenName || basename(abs)).slice(0, 160);
     images.push({
       contentType,
       dataBase64: buffer.toString('base64'),
       label,
-      filename: basename(abs),
-      ...(typeof spec === 'object' && spec.viewport ? { viewport: spec.viewport } : {}),
-      ...(typeof spec === 'object' && spec.role ? { role: spec.role } : {}),
+      filename: basename(abs).slice(0, 160),
+      ...(spec.viewport ? { viewport: spec.viewport } : {}),
+      ...(spec.role ? { role: spec.role } : {}),
     });
   }
   return images;
+}
+
+export async function prepareDesignReviewToolArgs(rawArgs) {
+  if (!isPlainObject(rawArgs)) {
+    throw new Error('review_design arguments must be a JSON object');
+  }
+  const { imagePaths, imageFiles, ...rest } = rawArgs;
+  const forwarded = { ...rest };
+
+  const localSpecs = [];
+  if (imagePaths !== undefined) {
+    if (!Array.isArray(imagePaths) || imagePaths.length === 0) {
+      throw new Error('imagePaths must be a non-empty array of local image file paths');
+    }
+    for (let i = 0; i < imagePaths.length; i += 1) {
+      localSpecs.push(normalizeImagePathSpec(imagePaths[i], i));
+    }
+  }
+  if (imageFiles !== undefined) {
+    if (!Array.isArray(imageFiles) || imageFiles.length === 0) {
+      throw new Error('imageFiles must be a non-empty array of { path, ... } objects');
+    }
+    for (let i = 0; i < imageFiles.length; i += 1) {
+      if (!isPlainObject(imageFiles[i])) {
+        throw new Error(`imageFiles[${i}] must be an object with a path property`);
+      }
+      localSpecs.push(normalizeImagePathSpec(imageFiles[i], i));
+    }
+  }
+
+  const inlineImages = Array.isArray(forwarded.images) ? forwarded.images : [];
+  if (forwarded.images !== undefined && !Array.isArray(forwarded.images)) {
+    throw new Error('images must be an array');
+  }
+  const existingBytes = inlineImages.reduce((sum, item) => {
+    if (!isPlainObject(item)) return sum;
+    return sum + estimateBase64Bytes(item.dataBase64 || item.dataUrl || '');
+  }, 0);
+
+  if (localSpecs.length > 0) {
+    const loaded = await loadLocalImages(localSpecs, {
+      existingCount: inlineImages.length,
+      existingBytes,
+    });
+    forwarded.images = [...inlineImages, ...loaded];
+
+    const screenNames = localSpecs.map((spec) => spec.screenName).filter(Boolean);
+    if (!forwarded.screenName && screenNames.length === 1) {
+      forwarded.screenName = screenNames[0];
+    }
+    const metaLines = localSpecs
+      .map((spec, idx) => {
+        const parts = [];
+        if (spec.screenName) parts.push(`screenName=${spec.screenName}`);
+        if (spec.viewport) parts.push(`viewport=${spec.viewport}`);
+        if (spec.caption) parts.push(`caption=${spec.caption}`);
+        if (!parts.length) return null;
+        return `- image#${inlineImages.length + idx + 1} (${basename(resolve(spec.path))}): ${parts.join(' | ')}`;
+      })
+      .filter(Boolean);
+    if (metaLines.length > 0) {
+      const prefix = typeof forwarded.notes === 'string' && forwarded.notes.trim()
+        ? `${forwarded.notes.trim()}\n\n`
+        : '';
+      const combined = `${prefix}[Local image metadata]\n${metaLines.join('\n')}`;
+      forwarded.notes = combined.slice(0, MAX_NOTES_CHARS);
+    }
+  }
+
+  const hasDesignInput = Boolean(
+    (Array.isArray(forwarded.images) && forwarded.images.length > 0)
+    || (Array.isArray(forwarded.mediaIds) && forwarded.mediaIds.length > 0)
+    || (typeof forwarded.code === 'string' && forwarded.code.trim())
+    || (typeof forwarded.diff === 'string' && forwarded.diff.trim())
+    || (forwarded.workItemId && forwarded.projectId),
+  );
+  if (!hasDesignInput) {
+    throw new Error('Provide at least one of imagePaths, imageFiles, images, mediaIds, code, diff, or (projectId + workItemId)');
+  }
+  return forwarded;
 }
 
 export async function buildDesignReviewArguments(options) {
@@ -157,20 +426,24 @@ export async function buildDesignReviewArguments(options) {
   return args;
 }
 
-export async function callMcpDesignReview({
+export async function callMcpTool({
   endpoint,
   token,
   accessClientId = '',
   accessClientSecret = '',
-  args,
+  name,
+  args = {},
   fetchImpl = globalThis.fetch,
   timeoutMs = 70_000,
 }) {
+  if (!ALLOWED_STDIO_TOOLS.has(name)) {
+    throw new Error(`Unsupported MCP tool: ${name}`);
+  }
   if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
     throw new Error('BAYNEX_MCP_ENDPOINT is required (pass --endpoint or configure BAYNEX_MCP_ENDPOINT in env / ~/.config/baynex/work-exec.env)');
   }
   if (!token) {
-    throw new Error('BAYNEX_WORK_EXEC_TOKEN (or BAYNEX_MCP_TOKEN) is required');
+    throw new Error('BAYNEX_WORK_EXEC_TOKEN (or BAYNEX_MCP_TOKEN) is required in env or ~/.config/baynex/work-exec.env (chmod 600)');
   }
   const headers = {
     authorization: `Bearer ${token}`,
@@ -196,7 +469,7 @@ export async function callMcpDesignReview({
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'review_design',
+          name,
           arguments: args,
         },
       }),
@@ -213,6 +486,31 @@ export async function callMcpDesignReview({
     throw new Error(envelope.error.message || 'MCP JSON-RPC error');
   }
   const result = envelope?.result;
+  if (!isPlainObject(result) || !Array.isArray(result.content)) {
+    throw new Error(`Invalid MCP response for ${name}`);
+  }
+  return result;
+}
+
+export async function callMcpDesignReview({
+  endpoint,
+  token,
+  accessClientId = '',
+  accessClientSecret = '',
+  args,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 70_000,
+}) {
+  const result = await callMcpTool({
+    endpoint,
+    token,
+    accessClientId,
+    accessClientSecret,
+    name: 'review_design',
+    args,
+    fetchImpl,
+    timeoutMs,
+  });
   if (result?.isError) {
     const text = result.content?.find((item) => item?.type === 'text')?.text || 'review_design_failed';
     throw new Error(`review_design error: ${text}`);
@@ -223,6 +521,162 @@ export async function callMcpDesignReview({
   const rawText = result?.content?.find((item) => item?.type === 'text')?.text;
   if (!rawText) throw new Error('Invalid MCP response: empty review_design payload');
   return JSON.parse(rawText);
+}
+
+export function createDesignReviewMcpServer({
+  env = process.env,
+  endpoint = '',
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 70_000,
+  callTool = null,
+} = {}) {
+  const invokeRemote = callTool || (async (name, args) => {
+    const cfg = loadDesignReviewConfig(env);
+    return callMcpTool({
+      endpoint: (endpoint || cfg.endpoint || '').trim(),
+      token: cfg.token,
+      accessClientId: cfg.accessClientId,
+      accessClientSecret: cfg.accessClientSecret,
+      name,
+      args,
+      fetchImpl,
+      timeoutMs,
+    });
+  });
+
+  return {
+    tools: DESIGN_REVIEW_STDIO_MCP_TOOLS,
+    async handle(message) {
+      const id = isPlainObject(message) && Object.hasOwn(message, 'id') ? message.id : null;
+      const rpcError = (code, text) => ({ jsonrpc: '2.0', id, error: { code, message: text } });
+      if (!isPlainObject(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
+        return rpcError(-32600, 'Invalid Request');
+      }
+      if (!Object.hasOwn(message, 'id')) {
+        return null;
+      }
+
+      try {
+        if (message.method === 'initialize') {
+          const requestedVersion = message.params?.protocolVersion;
+          const protocolVersion = SUPPORTED_MCP_PROTOCOL_VERSIONS.includes(requestedVersion)
+            ? requestedVersion
+            : '2025-03-26';
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              protocolVersion,
+              capabilities: { tools: { listChanged: false } },
+              serverInfo: DESIGN_REVIEW_MCP_SERVER_INFO,
+            },
+          };
+        }
+        if (message.method === 'ping') {
+          return { jsonrpc: '2.0', id, result: {} };
+        }
+        if (message.method === 'tools/list') {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: { tools: DESIGN_REVIEW_STDIO_MCP_TOOLS },
+          };
+        }
+        if (message.method === 'tools/call') {
+          const name = message.params?.name;
+          const rawArgs = message.params?.arguments ?? {};
+          if (typeof name !== 'string' || !ALLOWED_STDIO_TOOLS.has(name)) {
+            return rpcError(-32602, `Unknown MCP tool "${String(name)}"; available tools: review_design, list_design_reviews`);
+          }
+          if (!isPlainObject(rawArgs)) {
+            return rpcError(-32602, `Tool arguments for ${name} must be a JSON object`);
+          }
+          const preparedArgs = name === 'review_design'
+            ? await prepareDesignReviewToolArgs(rawArgs)
+            : rawArgs;
+          const result = await invokeRemote(name, preparedArgs);
+          if (!isPlainObject(result) || !Array.isArray(result.content)) {
+            throw new Error(`Invalid MCP tool result from ${name}`);
+          }
+          return { jsonrpc: '2.0', id, result };
+        }
+        return rpcError(-32601, `Method not found: ${message.method}`);
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (message.method === 'tools/call') {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text }],
+              isError: true,
+            },
+          };
+        }
+        return rpcError(-32603, text);
+      }
+    },
+  };
+}
+
+export async function serveDesignReviewMcp(
+  server,
+  input = process.stdin,
+  output = process.stdout,
+  { maxConcurrentCalls = 4 } = {},
+) {
+  const pending = new Set();
+  let writes = Promise.resolve();
+  let outputError;
+  function send(response) {
+    if (!response) return writes;
+    writes = writes.then(async () => {
+      if (outputError) return;
+      if (!output.write(`${JSON.stringify(response)}\n`)) {
+        await once(output, 'drain');
+      }
+    }).catch((error) => {
+      outputError = error;
+    });
+    return writes;
+  }
+
+  try {
+    for await (const line of createInterface({ input, crlfDelay: Infinity, terminal: false })) {
+      if (!line.trim()) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        await send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+        continue;
+      }
+      if (message?.method !== 'tools/call') {
+        await send(await server.handle(message));
+        continue;
+      }
+      if (pending.size >= maxConcurrentCalls) {
+        if (Object.hasOwn(message, 'id')) {
+          await send({
+            jsonrpc: '2.0',
+            id: message.id,
+            result: {
+              content: [{ type: 'text', text: 'design-review MCP server is busy; retry after an in-flight call finishes.' }],
+              isError: true,
+            },
+          });
+        }
+        continue;
+      }
+      const task = Promise.resolve().then(() => server.handle(message)).then(send);
+      pending.add(task);
+      task.then(() => pending.delete(task), () => pending.delete(task));
+    }
+  } finally {
+    await Promise.allSettled([...pending]);
+    await writes;
+  }
+  if (outputError) throw outputError;
 }
 
 export function formatDesignReviewSummary(review) {
@@ -279,6 +733,7 @@ export function parseDesignReviewCliArgs(argv) {
     json: false,
     failOnIssues: true,
     includeWorkItemMedia: false,
+    serveMcp: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -288,10 +743,12 @@ export function parseDesignReviewCliArgs(argv) {
       return argv[++i];
     };
     if (token === '--help' || token === '-h') opts.help = true;
+    else if (token === '--serve-mcp') opts.serveMcp = true;
     else if (token === '--json') opts.json = true;
     else if (token === '--no-fail-on-issues') opts.failOnIssues = false;
     else if (token === '--include-work-item-media') opts.includeWorkItemMedia = true;
     else if (token === '--endpoint') opts.endpoint = next();
+    else if (token.startsWith('--endpoint=')) opts.endpoint = token.slice('--endpoint='.length);
     else if (token === '--project-id') opts.projectId = next();
     else if (token === '--project-name') opts.projectName = next();
     else if (token === '--work-item-id') opts.workItemId = next();
@@ -318,10 +775,13 @@ export function parseDesignReviewCliArgs(argv) {
 
 const USAGE = [
   'Usage: design-review.mjs [options]',
+  '       design-review.mjs --serve-mcp [--endpoint <url>]',
   '',
-  'Run Baynex judgment-AI design review via MCP without CI.',
+  'Run Baynex judgment-AI design review via MCP without CI, or start a',
+  'standalone zero-dependency stdio MCP server exposing review_design and list_design_reviews.',
   '',
   'Options:',
+  '  --serve-mcp                 Run as a standalone stdio MCP server (review_design, list_design_reviews)',
   '  --image <path>              Local PNG/JPEG/WebP file (repeatable, max 4)',
   '  --viewport <WxH>            Viewport metadata for the preceding --image (e.g. 390x844)',
   '  --media-id <rma-...>        Existing Baynex review media attachment ID (repeatable)',
@@ -363,6 +823,12 @@ if (isCliEntrypoint(import.meta.url)) {
     if (opts.help) {
       console.log(USAGE);
       process.exitCode = 0;
+    } else if (opts.serveMcp) {
+      const server = createDesignReviewMcpServer({
+        env: process.env,
+        endpoint: opts.endpoint || '',
+      });
+      await serveDesignReviewMcp(server, process.stdin, process.stdout);
     } else {
       const cfg = loadDesignReviewConfig(process.env);
       const args = await buildDesignReviewArguments(opts);

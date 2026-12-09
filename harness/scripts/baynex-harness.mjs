@@ -9,7 +9,7 @@ import { runQualityGate } from './quality-gate.mjs';
 import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 import { computeStashStats, pruneStashDir } from './stash-run.mjs';
 
-export const HARNESS_VERSION = '1.4.0';
+export const HARNESS_VERSION = '1.5.0';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
@@ -194,6 +194,7 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'CLOUD_COST_STANDARD.md', dest: 'CLOUD_COST_STANDARD.md', mode: 0o644 },
     { src: 'DESIGN_REVIEW_MCP.md', dest: 'DESIGN_REVIEW_MCP.md', mode: 0o644 },
     { src: 'scripts/design-review.mjs', dest: 'scripts/design-review.mjs', mode: 0o755 },
+    { src: 'scripts/design-review-mcp.mjs', dest: 'scripts/design-review-mcp.mjs', mode: 0o755 },
     { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
     { src: 'scripts/ops-check.mjs', dest: 'scripts/ops-check.mjs', mode: 0o755 },
     { src: 'scripts/cf-issue-triage.mjs', dest: 'scripts/cf-issue-triage.mjs', mode: 0o755 },

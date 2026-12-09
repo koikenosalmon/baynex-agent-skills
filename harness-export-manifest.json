@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "707d67d83d0540e42a618686d398c2356fef500a",
-  "exportedAt": "2026-12-09T04:26:10.801Z",
+  "sourceCommit": "7ad1f3e2de0820933bc3f9c12a3f4acc9d29495a",
+  "exportedAt": "2026-12-09T05:35:04.911Z",
   "kitRepository": "koikenosalmon/baynex-agent-skills",
   "files": [
     {
@@ -26,8 +26,8 @@
     },
     {
       "path": "harness/DESIGN_REVIEW_MCP.md",
-      "sha256": "f78f24d73a21121a2c1e11e23d4e7b5dc9060df379a1cab8279a806509d7e3f2",
-      "bytes": 5046
+      "sha256": "cf1ca31ea02e6c174a38469863f7bcf6227c02faaa372564ce62cab7c897624c",
+      "bytes": 6556
     },
     {
       "path": "harness/hooks/pre-commit",
@@ -46,13 +46,13 @@
     },
     {
       "path": "harness/README.md",
-      "sha256": "5c08e9dec5cfc0902f8acfcdf2c12578f56069e0f64525f57c6be36db40a478f",
-      "bytes": 9293
+      "sha256": "4afb80c960c568a232913c7641f8344875df337dc58fd906b80014d295777f26",
+      "bytes": 9524
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "0620821a1fa5afe7e5554e989cb76924ed0a1aa65cb992a25a28faa0e3b31f34",
-      "bytes": 32858
+      "sha256": "c421d2930b204483f6830962c47eaf99fcbc4cbdd7b02683061c626a318804f1",
+      "bytes": 32956
     },
     {
       "path": "harness/scripts/cf-issue-triage.mjs",
@@ -60,9 +60,14 @@
       "bytes": 33677
     },
     {
+      "path": "harness/scripts/design-review-mcp.mjs",
+      "sha256": "4dc0889ff73b6ee68f1a821cf625013045e9683f4307a59c1785aef714a7825c",
+      "bytes": 2058
+    },
+    {
       "path": "harness/scripts/design-review.mjs",
-      "sha256": "703355e3cf648bed8b42e5b774254dade9ca2271e7d30c1ceb873a544837d65c",
-      "bytes": 16340
+      "sha256": "f419ebe035573ba2d492987a6728c665d3f697e6b676042128eccef1da2690f0",
+      "bytes": 33594
     },
     {
       "path": "harness/scripts/ops-check.mjs",
@@ -281,8 +286,8 @@
     },
     {
       "path": "harness/templates/mcp-design-review.json",
-      "sha256": "d06ac07e68d6b80cb1691ac108966609825dcdcf5776316b6c1ffa8e00a46026",
-      "bytes": 888
+      "sha256": "ffec69367540d33357c394408e5f8c81d842de307f471b17e64703708b159819",
+      "bytes": 907
     },
     {
       "path": "harness/templates/ops/gitignore.harness-stash",

@@ -153,6 +153,7 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/scripts/baynex-harness.mjs',
     'harness/scripts/cf-issue-triage.mjs',
     'harness/scripts/design-review.mjs',
+    'harness/scripts/design-review-mcp.mjs',
     'harness/scripts/ops-check.mjs',
     'harness/scripts/quality-gate.mjs',
     'harness/scripts/safe-outputs-validator.mjs',
@@ -262,8 +263,14 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
   // Validate MCP judgment-AI design review assets and canonical owner criteria (R-COP-09 / R-LAY-14).
   const designReviewCliInfo = await stat(join(baseDir, 'harness/scripts/design-review.mjs')).catch(() => null);
   assert(designReviewCliInfo?.isFile() && (designReviewCliInfo.mode & 0o111) !== 0, 'harness/scripts/design-review.mjs: must be executable (0755)');
+  const designReviewMcpInfo = await stat(join(baseDir, 'harness/scripts/design-review-mcp.mjs')).catch(() => null);
+  assert(designReviewMcpInfo?.isFile() && (designReviewMcpInfo.mode & 0o111) !== 0, 'harness/scripts/design-review-mcp.mjs: must be executable (0755)');
   const mcpDesignTpl = JSON.parse(await readFile(join(baseDir, 'harness/templates/mcp-design-review.json'), 'utf8'));
-  assert(Boolean(mcpDesignTpl?.mcpServers?.['baynex-design-review']), 'harness/templates/mcp-design-review.json: missing baynex-design-review server entry');
+  const mcpDesignServer = mcpDesignTpl?.mcpServers?.['baynex-design-review'];
+  assert(
+    Boolean(mcpDesignServer) && mcpDesignServer.args?.[0] === '.baynex/harness/scripts/design-review-mcp.mjs',
+    'harness/templates/mcp-design-review.json: missing standalone design-review-mcp.mjs server entry',
+  );
   for (const guideRel of [
     'harness/DESIGN_REVIEW_MCP.md',
     'harness/skills/baynex-dev/playbooks/ui-self-review.md',
