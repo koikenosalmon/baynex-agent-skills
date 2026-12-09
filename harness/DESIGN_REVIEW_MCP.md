@@ -50,14 +50,26 @@ node .baynex/harness/scripts/design-review.mjs \
   - `1`: `needs_revision` または `fail`（修正して再実行）
   - `2`: 入力エラー・認証エラー・通信/プロバイダエラー（fail-closed。黙って合格扱いにしない）
 
-## 3. 方法 B: MCP クライアント（Claude / Codex / Antigravity / Orca）から直接呼ぶ
+## 3. 方法 B: 単体 stdio MCP サーバーとしてクライアントから直接呼ぶ（他プロジェクト・Orca Bot 推奨）
 
-MCP テンプレート [templates/mcp-design-review.json](templates/mcp-design-review.json) を参考に、`work-exec` プロファイルの Baynex MCP サーバーをクライアントへ登録すると、以下のツールを直接呼び出せます。
+`baynex-harness init` / `sync` で配置される **依存ゼロの単体 stdio MCP サーバー**（`.baynex/harness/scripts/design-review-mcp.mjs` または `node .baynex/harness/scripts/design-review.mjs --serve-mcp`）を Claude / Codex / Antigravity / Orca 等の MCP クライアントへ登録します。ローカルの Baynex チェックアウトに一切依存せず、以下の 2 ツールだけを公開します（仕様書ツール・その他ツール完全隔離）。
 
-- `review_design`: 画像（`images` / `mediaIds` / `workItemId`）や UI コード・差分（`code` / `diff`）とプロジェクト文脈（`projectId`, `projectName`, `targetAudience`, `screenPurpose`, `designContext`, `projectRules`, `stage`）を渡し、判断AIの構造化レビュー結果を取得する。
+- `review_design`:
+  - **`imagePaths`**（ローカル画像ファイルパス配列、例 `["./screenshots/mockup-home.png"]`）や **`imageFiles`**（`[{ path, screenName, viewport, caption, label, role }]`）を渡すだけで、stdio サーバー側で安全にファイル検証・自動 Base64 化して Baynex MCP へ転送します（LLM が巨大な Base64 を生成する必要なし）。
+  - 既存のインライン `images`（Base64 / data URL）・`mediaIds`・`workItemId`・UI コード/差分（`code` / `diff`）やプロジェクト文脈（`projectId`, `projectName`, `targetAudience`, `screenPurpose`, `designContext`, `projectRules`, `stage`）もそのまま利用可能。
 - `list_design_reviews`: `reviewId` / `workItemId` / `projectId` で直近のデザインレビュー履歴・合格証跡を確認する。
+
+設定テンプレートは [templates/mcp-design-review.json](templates/mcp-design-review.json) を参照してください。認証情報（`BAYNEX_WORK_EXEC_TOKEN`・Access 認証）は `~/.config/baynex/work-exec.env`（`chmod 600`）または環境変数から読み込み、未設定時は fail-closed でエラーを返します。
+
+```sh
+# 起動確認例（環境変数または --endpoint で接続先を指定）
+node .baynex/harness/scripts/design-review-mcp.mjs --endpoint https://<your-baynex-host>/mcp
+# または
+node .baynex/harness/scripts/design-review.mjs --serve-mcp --endpoint https://<your-baynex-host>/mcp
+```
 
 ### ツール入力の要点
 
 - `projectId` は登録済みプロダクト ID でも、未登録・汎用プロジェクト向けの任意 ID（または省略）でも利用できます。
+- `imagePaths` / `imageFiles` は PNG / JPEG / WebP の実ファイルのみ読み込み（1 枚 2.5 MiB / 合計 5 MiB / 最大 4 枚、存在しないパス・ディレクトリ・破損画像は fail-closed で拒否）。
 - `workItemId` と `projectId` を指定すると、レビュー結果の軽量監査履歴が紐づけられ、`includeWorkItemMedia: true`（または画像省略時）で既存の添付スクリーンショットを自動評価できます。

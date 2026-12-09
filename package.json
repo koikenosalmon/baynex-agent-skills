@@ -10,7 +10,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "check": "node --check scripts/baynex-mcp-stdio.mjs && node --check scripts/validate-distribution.mjs && node --check scripts/ci/affected-tests.mjs && node --check harness/scripts/baynex-harness.mjs && node --check harness/scripts/cf-issue-triage.mjs && node --check harness/scripts/design-review.mjs && node --check harness/scripts/ops-check.mjs && node --check harness/scripts/quality-gate.mjs && node --check harness/scripts/safe-outputs-validator.mjs && node --check harness/scripts/select-pr-review.mjs && node --check harness/scripts/stash-run.mjs && node --check harness/templates/ops/structured-logger.mjs && node --check review-lint/bin/pr-review.mjs && node --check review-lint/bin/review-lint.mjs && node scripts/validate-distribution.mjs",
+    "check": "node --check scripts/baynex-mcp-stdio.mjs && node --check scripts/validate-distribution.mjs && node --check scripts/ci/affected-tests.mjs && node --check harness/scripts/baynex-harness.mjs && node --check harness/scripts/cf-issue-triage.mjs && node --check harness/scripts/design-review.mjs && node --check harness/scripts/design-review-mcp.mjs && node --check harness/scripts/ops-check.mjs && node --check harness/scripts/quality-gate.mjs && node --check harness/scripts/safe-outputs-validator.mjs && node --check harness/scripts/select-pr-review.mjs && node --check harness/scripts/stash-run.mjs && node --check harness/templates/ops/structured-logger.mjs && node --check review-lint/bin/pr-review.mjs && node --check review-lint/bin/review-lint.mjs && node scripts/validate-distribution.mjs",
     "test": "node --test"
   }
 }
