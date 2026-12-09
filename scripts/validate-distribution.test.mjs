@@ -113,6 +113,18 @@ test('common harness validator passes on valid layout and rejects drift, workflo
   await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.3\.0/);
   await writeFile(rulesPath, origRules);
 
+  // 4b. Reject MCP design review regressions (non-executable CLI or missing R-COP-09 / R-LAY-14 guidance).
+  const designReviewCli = join(base, 'harness/scripts/design-review.mjs');
+  await chmod(designReviewCli, 0o644);
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /design-review\.mjs: must be executable/);
+  await chmod(designReviewCli, 0o755);
+
+  const designGuidePath = join(base, 'harness/DESIGN_REVIEW_MCP.md');
+  const origDesignGuide = await readFile(designGuidePath, 'utf8');
+  await writeFile(designGuidePath, origDesignGuide.replace('R-LAY-14', 'R-REMOVED'));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /R-COP-09 and R-LAY-14/);
+  await writeFile(designGuidePath, origDesignGuide);
+
   // 5. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
   const leakPath = join(base, 'harness/leak-test.md');
   for (const [label, text, pattern] of [

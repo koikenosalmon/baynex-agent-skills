@@ -14,7 +14,7 @@ Skillのソースコードは公開されていますが、Baynexの仕様書デ
 | `baynex-update-specifications` | Slack監査付きの仕様・構造・カタログ・保証・タスク更新 | あり |
 | `baynex-manage-ui-definitions` | 画面、状態、HTML、仕様リンクの参照・更新 | あり |
 | `baynex-app-distribution-setup` | アプリリポジトリの Baynex「アプリ配布」設定と確認 | GCP / GitHub 設定 |
-| `baynex-dev` | 共通開発ハーネスの7プレイブック（UI差分時専門家セルフレビュー含む）・10原則・実測証跡ベースの開発進行 | なし（ガイド） |
+| `baynex-dev` | 共通開発ハーネスの7プレイブック（オーナー提示前判断AIデザインレビュー＆UIセルフレビュー含む）・10原則・実測証跡ベースの開発進行 | なし（ガイド） |
 
 ## Import
 
@@ -72,7 +72,7 @@ node scripts/baynex-mcp-stdio.mjs --verify
 
 ## Common Harness & Decisions PR Review kit
 
-他プロジェクト（Node/TS・Flutter/Dart・Python など）へ、共通開発ハーネス（`COMMON_HARNESS.md`、`CODE_STANDARDS_COMMON.md`、`CLOUD_COST_STANDARD.md`、`baynex-dev` スキル＋オフライン UI/UX セルフレビュー検索 CLI、最小品質ゲート `quality-gate.mjs`）、運用自動化パック v1（`OPS_AUTOMATION_BLUEPRINT.md`、`OPERATIONS_STANDARD.md`、`ops-check.mjs`、スタック別テンプレート `templates/ops/*`）、および再利用可能な Decisions PR 差分レビュー（Gemini / OpenAI Decisions API・`operations` / `presentation` UX 観点 `RUBRIC_VERSION 2.3.0` 対応）を 1 コマンドでインポート・再同期できます。詳細は [harness/README.md](harness/README.md) と [review-lint/README.md](review-lint/README.md) を参照してください。
+他プロジェクト（Node/TS・Flutter/Dart・Python など）へ、共通開発ハーネス v1.4.0（`COMMON_HARNESS.md`、`CODE_STANDARDS_COMMON.md`、`CLOUD_COST_STANDARD.md`、CI不要の判断AIデザインレビュー MCP 連携 `DESIGN_REVIEW_MCP.md` / `design-review.mjs` / `templates/mcp-design-review.json`〔`R-COP-09`・`R-LAY-14` 込み〕、`baynex-dev` スキル＋オフライン UI/UX セルフレビュー検索 CLI、Strands Stash 出力退避 `stash-run.mjs`、最小品質ゲート `quality-gate.mjs`）、運用自動化パック v1（`OPS_AUTOMATION_BLUEPRINT.md`、`OPERATIONS_STANDARD.md`、`ops-check.mjs`、`cf-issue-triage.mjs`、`safe-outputs-validator.mjs`、スタック別テンプレート `templates/ops/*`）、および再利用可能な Decisions PR 差分レビュー（Gemini / OpenAI Decisions API・`operations` / `presentation` UX 観点 `RUBRIC_VERSION 2.3.0` 対応）を 1 コマンドでインポート・再同期できます。詳細は [harness/README.md](harness/README.md) と [review-lint/README.md](review-lint/README.md) を参照してください。
 
 ### 1 コマンドでの導入・再同期
 
@@ -99,10 +99,11 @@ node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs ops-init \
 # 最新版への再同期（AGENTS.md / CLAUDE.md のプロジェクト固有記述・.baynex/ops-automation.json・カスタム設定は保持）
 node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs sync --target .
 
-# ハーネス整合・最小品質ゲート・運用安全性チェックの確認
+# ハーネス整合・最小品質ゲート・運用安全性チェック・判断AIデザインレビュー CLI の確認
 node ../baynex-agent-skills/harness/scripts/baynex-harness.mjs check --target .
 node .baynex/harness/scripts/quality-gate.mjs --base origin/main
 node .baynex/harness/scripts/ops-check.mjs --base origin/main
+node .baynex/harness/scripts/design-review.mjs --help
 ```
 
 ### Decisions PR 差分レビュー（Reusable Workflow）

@@ -1,0 +1,139 @@
+# baynex-safe-outputs: true
+# GitHub Agentic Workflows style 2-job separation template:
+#   Job 1 (agent-analyze): Read-Only (`contents: read`), zero write tokens/secrets -> Artifact JSON
+#   Job 2 (safe-outputs-apply): Minimal scoped write permission -> Safe Outputs Validator -> Apply
+name: Agentic Safe Outputs Workflow (Template)
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safe-outputs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # baynex-safe-outputs-role: analyze
+  agent-analyze:
+    name: Read-Only AI Analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository (read-only, no persisted credentials)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run read-only analysis and emit declarative Safe Outputs JSON
+        env:
+          # Pass ONLY read-only inference credentials here if needed.
+          # NEVER pass deploy keys, GitHub App private keys, or write-capable PATs.
+          SAFE_OUTPUTS_FILE: ${{ runner.temp }}/safe-outputs.json
+          TARGET_SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          const prNumber = Number.parseInt(process.env.PR_NUMBER || '', 10);
+          const actions = Number.isSafeInteger(prNumber) && prNumber > 0
+            ? [{
+                type: 'comment_pr',
+                prNumber,
+                body: 'Automated read-only analysis completed. Replace this template step with your analyzer script.',
+              }]
+            : [];
+          const envelope = {
+            schemaVersion: 1,
+            workflow: 'agentic-safe-outputs-template',
+            runId: process.env.GITHUB_RUN_ID || null,
+            commitSha: process.env.TARGET_SHA,
+            generatedAt: new Date().toISOString(),
+            actions,
+          };
+          writeFileSync(process.env.SAFE_OUTPUTS_FILE, JSON.stringify(envelope, null, 2) + '\n', 'utf8');
+          NODE
+
+      - name: Upload untrusted Safe Outputs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: safe-outputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/safe-outputs.json
+          retention-days: 1
+          if-no-files-found: error
+
+  # baynex-safe-outputs-role: apply
+  safe-outputs-apply:
+    name: Validate & Apply Safe Outputs
+    needs: agent-analyze
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref || github.ref_name }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download Safe Outputs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: safe-outputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/safe-outputs-in
+
+      - name: Validate Safe Outputs contract (fail-closed)
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          node .baynex/harness/scripts/safe-outputs-validator.mjs \
+            --input "${{ runner.temp }}/safe-outputs-in/safe-outputs.json" \
+            --allow-actions comment_pr,add_labels \
+            --max-actions 5 \
+            --expected-sha "$TARGET_SHA" \
+            --out-approved "${{ runner.temp }}/safe-outputs-approved.json"
+
+      - name: Apply only validated actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_FILE: ${{ runner.temp }}/safe-outputs-approved.json
+          WORK_DIR: ${{ runner.temp }}/safe-outputs-apply
+        run: |
+          mkdir -p "$WORK_DIR"
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const approved = JSON.parse(readFileSync(process.env.APPROVED_FILE, 'utf8'));
+          for (const [idx, action] of (approved.actions || []).entries()) {
+            if (action.type === 'comment_pr') {
+              const bodyFile = join(process.env.WORK_DIR, `comment-${idx}.md`);
+              writeFileSync(bodyFile, action.body, 'utf8');
+              execFileSync('gh', ['pr', 'comment', String(action.prNumber), '--body-file', bodyFile], { stdio: 'inherit' });
+            } else if (action.type === 'add_labels') {
+              const targetNum = String(action.issueNumber ?? action.prNumber);
+              execFileSync('gh', ['issue', 'edit', targetNum, '--add-label', action.labels.join(',')], { stdio: 'inherit' });
+            }
+          }
+          NODE

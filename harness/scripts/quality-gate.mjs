@@ -26,6 +26,7 @@ const IGNORED_DIRS = new Set([
   'DerivedData',
   '.review-lint',
   '.wrangler',
+  '.harness-stash',
 ]);
 
 const TEXT_EXTENSIONS = new Set([

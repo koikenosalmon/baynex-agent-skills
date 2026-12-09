@@ -346,4 +346,32 @@ test('non-Baynex virtual repo UI/UX self-review kit: init -> sync -> check -> se
     { encoding: 'utf8' },
   );
   assert.equal(JSON.parse(gateOut).ok, true);
+
+  // Verify synced MCP judgment-AI design review CLI, template, and R-COP-09 / R-LAY-14 guides.
+  const syncedDesignCli = join(target, '.baynex/harness/scripts/design-review.mjs');
+  const designCliInfo = await stat(syncedDesignCli);
+  assert.ok(designCliInfo.isFile(), 'synced design-review.mjs missing');
+  assert.notEqual(designCliInfo.mode & 0o111, 0, 'synced design-review.mjs must preserve executable bit');
+
+  const designHelpOut = execFileSync(process.execPath, [syncedDesignCli, '--help'], {
+    cwd: target,
+    encoding: 'utf8',
+  });
+  assert.match(designHelpOut, /Usage: design-review\.mjs/);
+  assert.match(designHelpOut, /--image <path>/);
+  assert.match(designHelpOut, /--stage <stage>/);
+
+  const syncedMcpTpl = JSON.parse(
+    await readFile(join(target, '.baynex/harness/templates/mcp-design-review.json'), 'utf8'),
+  );
+  assert.ok(syncedMcpTpl.mcpServers['baynex-design-review'], 'synced mcp-design-review.json missing server entry');
+
+  for (const guideRel of [
+    '.baynex/harness/DESIGN_REVIEW_MCP.md',
+    '.baynex/harness/skills/baynex-dev/playbooks/ui-self-review.md',
+  ]) {
+    const text = await readFile(join(target, guideRel), 'utf8');
+    assert.ok(text.includes('R-COP-09'), `${guideRel}: missing R-COP-09`);
+    assert.ok(text.includes('R-LAY-14'), `${guideRel}: missing R-LAY-14`);
+  }
 });
