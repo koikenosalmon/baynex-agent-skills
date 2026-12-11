@@ -193,6 +193,7 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'OPERATIONS_STANDARD.md', dest: 'OPERATIONS_STANDARD.md', mode: 0o644 },
     { src: 'CLOUD_COST_STANDARD.md', dest: 'CLOUD_COST_STANDARD.md', mode: 0o644 },
     { src: 'DESIGN_REVIEW_MCP.md', dest: 'DESIGN_REVIEW_MCP.md', mode: 0o644 },
+    { src: 'ERROR_MONITORING_GUIDE.md', dest: 'ERROR_MONITORING_GUIDE.md', mode: 0o644 },
     { src: 'scripts/design-review.mjs', dest: 'scripts/design-review.mjs', mode: 0o755 },
     { src: 'scripts/design-review-mcp.mjs', dest: 'scripts/design-review-mcp.mjs', mode: 0o755 },
     { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
@@ -200,6 +201,7 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'scripts/cf-issue-triage.mjs', dest: 'scripts/cf-issue-triage.mjs', mode: 0o755 },
     { src: 'scripts/safe-outputs-validator.mjs', dest: 'scripts/safe-outputs-validator.mjs', mode: 0o755 },
     { src: 'scripts/stash-run.mjs', dest: 'scripts/stash-run.mjs', mode: 0o755 },
+    { src: 'scripts/mac-resource-guard.mjs', dest: 'scripts/mac-resource-guard.mjs', mode: 0o755 },
     { src: 'templates/mcp-design-review.json', dest: 'templates/mcp-design-review.json', mode: 0o644 },
     { src: 'hooks/pre-commit', dest: 'hooks/pre-commit', mode: 0o755 },
   ];
@@ -210,6 +212,17 @@ async function collectSourceHarnessFiles(sourceRoot) {
       entries.push({
         src: `templates/ops/${rel}`,
         dest: `templates/ops/${rel}`,
+        mode: 0o644,
+      });
+    }
+  }
+  const errorMonitorTemplateRoot = join(sourceRoot, 'templates/error-monitor');
+  if (await exists(errorMonitorTemplateRoot)) {
+    const errorMonitorFiles = await listFilesRecursive(errorMonitorTemplateRoot);
+    for (const rel of errorMonitorFiles) {
+      entries.push({
+        src: `templates/error-monitor/${rel}`,
+        dest: `templates/error-monitor/${rel}`,
         mode: 0o644,
       });
     }

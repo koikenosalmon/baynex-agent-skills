@@ -148,12 +148,14 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/OPERATIONS_STANDARD.md',
     'harness/CLOUD_COST_STANDARD.md',
     'harness/DESIGN_REVIEW_MCP.md',
+    'harness/ERROR_MONITORING_GUIDE.md',
     'harness/README.md',
     'harness/hooks/pre-commit',
     'harness/scripts/baynex-harness.mjs',
     'harness/scripts/cf-issue-triage.mjs',
     'harness/scripts/design-review.mjs',
     'harness/scripts/design-review-mcp.mjs',
+    'harness/scripts/mac-resource-guard.mjs',
     'harness/scripts/ops-check.mjs',
     'harness/scripts/quality-gate.mjs',
     'harness/scripts/safe-outputs-validator.mjs',
@@ -161,9 +163,13 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/scripts/stash-run.mjs',
     'harness/templates/caller-decisions-pr-review.yml',
     'harness/templates/caller-decisions-pr-review-cross-owner.yml',
+    'harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md',
+    'harness/templates/error-monitor/flutter/baynex_error_monitor.dart',
+    'harness/templates/error-monitor/server/baynex-error-monitor.mjs',
     'harness/templates/mcp-design-review.json',
     'harness/templates/review-lint.minimal.json',
     'harness/templates/ops/gitignore.harness-stash',
+    'harness/templates/ops/github-actions-flutter-android-offload.yml',
     'harness/templates/ops/ops-automation.cloudflare-d1.json',
     'harness/templates/ops/ops-automation.firebase-firestore.json',
     'harness/templates/ops/ops-automation.sql-backend.json',
@@ -279,6 +285,32 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     const guideText = await readFile(join(baseDir, guideRel), 'utf8');
     assert(guideText.includes('R-COP-09') && guideText.includes('R-LAY-14'), `${guideRel}: must document canonical owner criteria R-COP-09 and R-LAY-14`);
   }
+
+  // Validate unified error & silent anomaly monitoring guide/SDK templates and Mac resource guard CLI.
+  const macGuardInfo = await stat(join(baseDir, 'harness/scripts/mac-resource-guard.mjs')).catch(() => null);
+  assert(macGuardInfo?.isFile() && (macGuardInfo.mode & 0o111) !== 0, 'harness/scripts/mac-resource-guard.mjs: must be executable (0755)');
+  const errorGuideText = await readFile(join(baseDir, 'harness/ERROR_MONITORING_GUIDE.md'), 'utf8');
+  assert(
+    errorGuideText.includes('/api/v2/projects/<projectId>/runtime-errors') && errorGuideText.includes('reportAnomaly'),
+    'harness/ERROR_MONITORING_GUIDE.md: must document runtime-errors endpoint and reportAnomaly',
+  );
+  const nativeBridgeText = await readFile(join(baseDir, 'harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md'), 'utf8');
+  assert(
+    nativeBridgeText.includes('jp.baynex.error_monitor/native') && nativeBridgeText.includes('reportNativeAnomaly'),
+    'harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md: must document native MethodChannel contract',
+  );
+  const flutterSdkText = await readFile(join(baseDir, 'harness/templates/error-monitor/flutter/baynex_error_monitor.dart'), 'utf8');
+  assert(
+    flutterSdkText.includes('class BaynexErrorMonitor') && flutterSdkText.includes('reportAnomaly'),
+    'harness/templates/error-monitor/flutter/baynex_error_monitor.dart: must define BaynexErrorMonitor and reportAnomaly',
+  );
+  const serverSdkText = await readFile(join(baseDir, 'harness/templates/error-monitor/server/baynex-error-monitor.mjs'), 'utf8');
+  assert(
+    serverSdkText.includes('export function createBaynexErrorMonitor')
+      && serverSdkText.includes('export function withBaynexErrorMonitor')
+      && serverSdkText.includes('export function createNodeErrorMonitorMiddleware'),
+    'harness/templates/error-monitor/server/baynex-error-monitor.mjs: missing expected SDK exports',
+  );
 
   // Validate reusable Decisions PR review workflow and caller templates.
   const workflow = await readFile(join(baseDir, '.github/workflows/decisions-pr-review.yml'), 'utf8');

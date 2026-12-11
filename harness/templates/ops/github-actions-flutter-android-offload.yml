@@ -1,0 +1,73 @@
+# Baynex Common Harness Template: Offload Flutter analyze/test & Android APK builds to GitHub Actions (ubuntu-24.04)
+# Keeps Mac mini reserved for Orca coordination, iOS Simulator E2E, and signed iOS IPA/App Store release gates.
+name: Flutter Check & Android APK Offload
+
+on:
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'android/**'
+  workflow_dispatch:
+    inputs:
+      build_apk:
+        description: 'Build release Android APK artifact on GitHub Actions'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-offload-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Dart/Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Verify formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+      - name: Static analysis
+        run: flutter analyze --no-pub
+      - name: Unit & widget tests
+        run: flutter test --no-pub --concurrency=2
+
+  android-apk:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
+    needs: [analyze-and-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Build Android APK (offloaded from Mac mini)
+        run: flutter build apk --release --no-pub
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release-apk
+          retention-days: 7
+          path: build/app/outputs/flutter-apk/app-release.apk

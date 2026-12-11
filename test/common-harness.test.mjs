@@ -14,6 +14,11 @@ import {
 } from '../harness/scripts/baynex-harness.mjs';
 import { runQualityGate } from '../harness/scripts/quality-gate.mjs';
 import { selectPrForReview } from '../harness/scripts/select-pr-review.mjs';
+import {
+  createBaynexErrorMonitor,
+  createNodeErrorMonitorMiddleware,
+  withBaynexErrorMonitor,
+} from '../harness/templates/error-monitor/server/baynex-error-monitor.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const HARNESS_CLI = join(REPO_ROOT, 'harness/scripts/baynex-harness.mjs');
@@ -414,4 +419,148 @@ test('non-Baynex virtual repo UI/UX self-review kit: init -> sync -> check -> se
     assert.ok(text.includes('R-COP-09'), `${guideRel}: missing R-COP-09`);
     assert.ok(text.includes('R-LAY-14'), `${guideRel}: missing R-LAY-14`);
   }
+
+  // Verify synced error-monitoring guide, SDK templates, and Mac resource guard CLI.
+  for (const rel of [
+    '.baynex/harness/ERROR_MONITORING_GUIDE.md',
+    '.baynex/harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md',
+    '.baynex/harness/templates/error-monitor/flutter/baynex_error_monitor.dart',
+    '.baynex/harness/templates/error-monitor/server/baynex-error-monitor.mjs',
+    '.baynex/harness/templates/ops/github-actions-flutter-android-offload.yml',
+  ]) {
+    assert.ok((await stat(join(target, rel))).isFile(), `missing synced error-monitor/ops asset: ${rel}`);
+  }
+  const syncedMacGuard = join(target, '.baynex/harness/scripts/mac-resource-guard.mjs');
+  const macGuardInfo = await stat(syncedMacGuard);
+  assert.ok(macGuardInfo.isFile(), 'synced mac-resource-guard.mjs missing');
+  assert.notEqual(macGuardInfo.mode & 0o111, 0, 'synced mac-resource-guard.mjs must preserve executable bit');
+});
+
+test('server error-monitor SDK template redacts PII/secrets, enforces cooldown & upstream thresholds, and wraps Workers/Node safely', async () => {
+  const sent = [];
+  const fakeFetch = async (url, init) => {
+    sent.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    return { ok: true, status: 202 };
+  };
+
+  const fakeToken = `bxem_${'A1b2C3d4E5f6G7h8'}`;
+  const fakeBearer = `Bearer ${'z'.repeat(24)}`;
+  const monitor = createBaynexErrorMonitor({
+    projectId: 'proj_demo',
+    token: fakeToken,
+    endpointBase: 'https://api.baynex.jp/',
+    cooldownMs: 60_000,
+    upstreamFailureThreshold: 2,
+    fetch: fakeFetch,
+  });
+
+  // 1. Report anomaly with sensitive fields -> redacted before send
+  const first = await monitor.reportAnomaly({
+    errorCode: 'AUDIO_INPUT_STALL',
+    title: 'Mic stall',
+    message: `Failed for alice@example.com with ${fakeBearer} and ${fakeToken}`,
+    location: 'worker:audio',
+    context: {
+      route: 'speaker',
+      authorization: fakeBearer,
+      email: 'alice@example.com',
+      pcm: 'raw-audio-bytes',
+      nested: { secretKey: 'should-redact', safeMetric: 5000 },
+    },
+  });
+  assert.equal(first.ok, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, 'https://api.baynex.jp/api/v2/projects/proj_demo/runtime-errors');
+  assert.equal(sent[0].headers.authorization, `Bearer ${fakeToken}`);
+  const bodyJson = JSON.stringify(sent[0].body);
+  assert.doesNotMatch(bodyJson, /alice@example\.com/);
+  assert.doesNotMatch(bodyJson, /zzzzzzzz/);
+  assert.doesNotMatch(bodyJson, new RegExp(fakeToken));
+  assert.equal(sent[0].body.context.authorization, '[REDACTED]');
+  assert.equal(sent[0].body.context.email, '[REDACTED]');
+  assert.equal(sent[0].body.context.pcm, '[REDACTED]');
+  assert.equal(sent[0].body.context.nested.secretKey, '[REDACTED]');
+  assert.equal(sent[0].body.context.nested.safeMetric, 5000);
+
+  // 2. Cooldown deduplicates identical anomaly within window
+  const deduped = await monitor.reportAnomaly({
+    errorCode: 'AUDIO_INPUT_STALL',
+    title: 'Mic stall',
+    message: 'Repeated stall',
+    location: 'worker:audio',
+  });
+  assert.equal(deduped.skipped, true);
+  assert.equal(deduped.reason, 'cooldown');
+  assert.equal(sent.length, 1);
+
+  // 3. Consecutive upstream failures trigger only at threshold and reset on success
+  const u1 = await monitor.recordUpstreamFailure('gemini', new Error('503'));
+  assert.equal(u1.skipped, true);
+  assert.equal(u1.reason, 'below_consecutive_threshold');
+  monitor.recordUpstreamSuccess('gemini');
+  const u2 = await monitor.recordUpstreamFailure('gemini', new Error('503'));
+  assert.equal(u2.skipped, true);
+  const u3 = await monitor.recordUpstreamFailure('gemini', new Error('503'));
+  assert.equal(u3.ok, true);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].body.errorCode, 'UPSTREAM_CONSECUTIVE_FAILURE');
+
+  // 4. Network errors are swallowed without throwing
+  const offlineMonitor = createBaynexErrorMonitor({
+    projectId: 'proj_demo',
+    token: fakeToken,
+    fetch: async () => {
+      throw new Error('ECONNREFUSED');
+    },
+  });
+  const swallowed = await offlineMonitor.reportError(new Error('boom'), { errorCode: 'OFFLINE_TEST' });
+  assert.equal(swallowed.ok, false);
+  assert.equal(swallowed.swallowed, true);
+
+  // 5. withBaynexErrorMonitor captures 5xx, unhandled fetch exceptions, and scheduled failures via waitUntil
+  const waitUntilTasks = [];
+  const ctx = { waitUntil: (promise) => waitUntilTasks.push(promise) };
+  const wrapped = withBaynexErrorMonitor(
+    {
+      async fetch(request) {
+        if (request.url.includes('/boom')) throw new Error('unhandled_boom');
+        return new Response('err', { status: 502 });
+      },
+      async scheduled() {
+        throw new Error('cron_boom');
+      },
+    },
+    (env) => ({ projectId: env.PROJECT_ID, token: env.TOKEN, cooldownMs: 0, fetch: fakeFetch }),
+  );
+  const env = { PROJECT_ID: 'proj_demo', TOKEN: fakeToken };
+
+  const res502 = await wrapped.fetch(new Request('https://service.example/items/12345'), env, ctx);
+  assert.equal(res502.status, 502);
+  await assert.rejects(() => wrapped.fetch(new Request('https://service.example/boom'), env, ctx), /unhandled_boom/);
+  await assert.rejects(() => wrapped.scheduled({ cron: '*/5 * * * *' }, env, ctx), /cron_boom/);
+  await Promise.all(waitUntilTasks);
+  assert.equal(sent.length, 5);
+  assert.equal(sent[2].body.errorCode, 'HTTP_502');
+  assert.equal(sent[2].body.location, 'GET /items/:id');
+  assert.equal(sent[3].body.category, 'crash');
+  assert.equal(sent[3].body.severity, 'critical');
+  assert.equal(sent[4].body.errorCode, 'CRON_JOB_FAILED');
+
+  // 6. Node middleware forwards err to next(err) and reports 5xx asynchronously
+  let forwarded = null;
+  const mw = createNodeErrorMonitorMiddleware({
+    projectId: 'proj_demo',
+    token: fakeToken,
+    cooldownMs: 0,
+    fetch: fakeFetch,
+  });
+  const nodeErr = Object.assign(new Error('db down'), { status: 503, code: 'DB_DOWN' });
+  mw(nodeErr, { method: 'POST', path: '/api/orders' }, {}, (e) => {
+    forwarded = e;
+  });
+  assert.equal(forwarded, nodeErr);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sent.length, 6);
+  assert.equal(sent[5].body.errorCode, 'DB_DOWN');
+  assert.equal(sent[5].body.source, 'server_api');
 });

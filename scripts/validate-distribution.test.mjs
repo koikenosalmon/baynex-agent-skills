@@ -130,6 +130,24 @@ test('common harness validator passes on valid layout and rejects drift, workflo
   await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /R-COP-09 and R-LAY-14/);
   await writeFile(designGuidePath, origDesignGuide);
 
+  // 4c. Reject error-monitoring guide/SDK regressions and non-executable mac-resource-guard.mjs.
+  const macGuardPath = join(base, 'harness/scripts/mac-resource-guard.mjs');
+  await chmod(macGuardPath, 0o644);
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /mac-resource-guard\.mjs: must be executable/);
+  await chmod(macGuardPath, 0o755);
+
+  const errorGuidePath = join(base, 'harness/ERROR_MONITORING_GUIDE.md');
+  const origErrorGuide = await readFile(errorGuidePath, 'utf8');
+  await writeFile(errorGuidePath, origErrorGuide.replaceAll('reportAnomaly', 'removedFn'));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /runtime-errors endpoint and reportAnomaly/);
+  await writeFile(errorGuidePath, origErrorGuide);
+
+  const serverSdkPath = join(base, 'harness/templates/error-monitor/server/baynex-error-monitor.mjs');
+  const origServerSdk = await readFile(serverSdkPath, 'utf8');
+  await writeFile(serverSdkPath, origServerSdk.replace('export function withBaynexErrorMonitor', 'function hiddenWrapper'));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /missing expected SDK exports/);
+  await writeFile(serverSdkPath, origServerSdk);
+
   // 5. Reject synthetic public leaks (Slack channel ID, local path, non-example email).
   const leakPath = join(base, 'harness/leak-test.md');
   for (const [label, text, pattern] of [

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "7ad1f3e2de0820933bc3f9c12a3f4acc9d29495a",
-  "exportedAt": "2026-12-09T05:35:04.911Z",
+  "sourceCommit": "291fd6e1b1c63efcc6727099f0bcffefa317667c",
+  "exportedAt": "2026-12-11T00:45:15.702Z",
   "kitRepository": "koikenosalmon/baynex-agent-skills",
   "files": [
     {
@@ -30,6 +30,11 @@
       "bytes": 6556
     },
     {
+      "path": "harness/ERROR_MONITORING_GUIDE.md",
+      "sha256": "e140919d43108b9304b6e7a0a2443fe092e49c342607d66a91fe1aec1ee308f2",
+      "bytes": 5127
+    },
+    {
       "path": "harness/hooks/pre-commit",
       "sha256": "e6058623c50cff355fd2e2b97ff4aa47824d7a4de82528df207a55f8e908071b",
       "bytes": 407
@@ -46,13 +51,13 @@
     },
     {
       "path": "harness/README.md",
-      "sha256": "4afb80c960c568a232913c7641f8344875df337dc58fd906b80014d295777f26",
-      "bytes": 9524
+      "sha256": "5c8dfc7c3281308e0df12ab8f380d00746cef95cae7f2472d6acf3a2e331da0a",
+      "bytes": 10186
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "c421d2930b204483f6830962c47eaf99fcbc4cbdd7b02683061c626a318804f1",
-      "bytes": 32956
+      "sha256": "914df29e0e5b88d37d612fe4218c029c3292d68be92328e1afca34cf2bb34637",
+      "bytes": 33556
     },
     {
       "path": "harness/scripts/cf-issue-triage.mjs",
@@ -68,6 +73,11 @@
       "path": "harness/scripts/design-review.mjs",
       "sha256": "f419ebe035573ba2d492987a6728c665d3f697e6b676042128eccef1da2690f0",
       "bytes": 33594
+    },
+    {
+      "path": "harness/scripts/mac-resource-guard.mjs",
+      "sha256": "5533a9697e27ceec5b57d02004f42dc633edb065b08a9cc4ebab793a48b4a3a5",
+      "bytes": 15832
     },
     {
       "path": "harness/scripts/ops-check.mjs",
@@ -285,9 +295,29 @@
       "bytes": 805
     },
     {
+      "path": "harness/templates/error-monitor/flutter/baynex_error_monitor.dart",
+      "sha256": "9bd459a25dd9755cc2466157f56b2d4314cb8d6f35a1ef4af3990a2904d10d1b",
+      "bytes": 14351
+    },
+    {
+      "path": "harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md",
+      "sha256": "78976bcbe327442b9a1479b10c96ce6cedf6e1f6b1a2ae629af27425d2d3a2c9",
+      "bytes": 4423
+    },
+    {
+      "path": "harness/templates/error-monitor/server/baynex-error-monitor.mjs",
+      "sha256": "ed4debaab970ae02d30e5ab729ab2ca0d2015fffdd7bcebe5f02777e2142adbc",
+      "bytes": 11440
+    },
+    {
       "path": "harness/templates/mcp-design-review.json",
       "sha256": "ffec69367540d33357c394408e5f8c81d842de307f471b17e64703708b159819",
       "bytes": 907
+    },
+    {
+      "path": "harness/templates/ops/github-actions-flutter-android-offload.yml",
+      "sha256": "5271e7723d5efd603581516169c89787a9ba8c2c14ea44658390fc2f61beb0d4",
+      "bytes": 2246
     },
     {
       "path": "harness/templates/ops/gitignore.harness-stash",
