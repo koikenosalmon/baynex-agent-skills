@@ -21,10 +21,8 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
   --document-id "<baynex-document-id>" \
   --repository-id "<repository-id>" \
   --kit-repo "koikenosalmon/baynex-agent-skills" \
-  --kit-ref main
+  --kit-ref v1
 ```
-
-（再現性を固定したい場合は `--kit-ref` にリリースブランチやコミット SHA を指定できます。）
 
 初回インポートで生成・配置されるもの:
 
@@ -36,9 +34,17 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/OPERATIONS_STANDARD.md` | 運用自動化 5 領域の標準契約（Migrate/Seed/Observe/Secure/Release） | 正本から上書き同期 |
 | `.baynex/harness/CLOUD_COST_STANDARD.md` | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | 正本から上書き同期 |
 | `.baynex/harness/DESIGN_REVIEW_MCP.md` | CI 不要の判断AIデザインレビュー（MCP / ローカル CLI）利用ガイド | 正本から上書き同期 |
+| `.baynex/harness/FEATURE_MAP_5PILLARS_GUIDE.md` | 機能マップ 5 観点自動統合基盤（Manifest v2・差分テスト・UI 撮影・M:N E2E・9:16 大機能解説）利用ガイド | 正本から上書き同期 |
+| `.baynex/harness/scripts/feature-manifest.mjs` | `.baynex/spec-manifest.json` Schema v2 検証・初期化・OIDC/MCP 同期 CLI | 正本から上書き同期 |
+| `.baynex/harness/scripts/report-test-results.mjs` | Flutter / Vitest / JUnit / Node テスト出力の差分シャード取込 CLI | 正本から上書き同期 |
+| `.baynex/harness/scripts/baynex-ui-sync.mjs` | ヘッドレス UI 撮影 PNG の `sha256` Preflight ＆差分アップロード同期 CLI | 正本から上書き同期 |
+| `.baynex/harness/scripts/baynex-e2e-sync.mjs` | `@@BX_E2E_START/STEP/END@@` マーカー解析・M:N チャプター E2E 動画アップロード CLI | 正本から上書き同期 |
+| `.baynex/harness/scripts/baynex-explainer-sync.mjs` | 大機能 9:16 解説動画の構造 IR 鮮度判定・プラガブル TTS・Linux レンダリング＆公開 CLI | 正本から上書き同期 |
+| `.baynex/harness/templates/ui-capture/` | Flutter (`bx_ui_capture.dart`) / Playwright (`bx-ui-capture.mjs`) の 1 行ヘッドレス撮影ヘルパー | 正本から上書き同期 |
 | `.baynex/harness/ERROR_MONITORING_GUIDE.md` | Native・サーバー共通エラー＆サイレント異常監視基盤（SDK/ラッパー）導入ガイド | 正本から上書き同期 |
+| `.baynex/harness/MUTATION_TESTING_GUIDE.md` | 高速ミューテーションテスト（`@mizchi/mutator` + Vitest 5）導入・非ブロッキング運用ガイド | 正本から上書き同期 |
 | `.baynex/harness/templates/error-monitor/` | Flutter/Dart SDK・iOS/Android ネイティブ契約・Workers/Node 共通サーバーラッパー | 正本から上書き同期 |
-| `.baynex/harness/skills/baynex-dev/` | 7 プレイブック（判断AIデザインレビュー＆UI セルフレビュー含む）・原則・オフライン UI/UX レビュー検索 CLI/データ・MIT 帰属 | 正本から上書き同期 |
+| `.baynex/harness/skills/baynex-dev/` | 8 プレイブック（判断AIデザインレビュー＆UI セルフレビュー、ミューテーションテスト改善ループ含む）・原則・オフライン UI/UX レビュー検索 CLI/データ・MIT 帰属 | 正本から上書き同期 |
 | `.baynex/harness/scripts/design-review.mjs` | ローカル画像/コード→Baynex MCP `review_design` 呼出 CLI（`--serve-mcp` で単体 stdio MCP サーバー起動可） | 正本から上書き同期 |
 | `.baynex/harness/scripts/design-review-mcp.mjs` | 依存ゼロの単体 stdio MCP サーバー（`review_design`〔`imagePaths`/`imageFiles` 対応〕と `list_design_reviews` のみ公開） | 正本から上書き同期 |
 | `.baynex/harness/templates/mcp-design-review.json` | Claude / Codex / Antigravity / Orca 向け単体 MCP 設定テンプレート | 正本から上書き同期 |
@@ -48,6 +54,7 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/scripts/safe-outputs-validator.mjs` | GitHub Actions Read-Only AI 推論→Safe Outputs 契約バリデータ（許可アクション・件数/文字数上限・秘密情報/WF 改変遮断） | 正本から上書き同期 |
 | `.baynex/harness/scripts/stash-run.mjs` | Strands Stash 型出力退避ラッパー CLI（長大出力を `.harness-stash/` へ分離・KPI 計測・TTL/容量清掃） | 正本から上書き同期 |
 | `.baynex/harness/scripts/mac-resource-guard.mjs` | Mac mini リソース保護 CLI（アイドル iOS Simulator 自動整理・同時ビルド/解析/動画レンダリング排他ロック・スワップ圧迫ガード） | 正本から上書き同期 |
+| `.baynex/harness/scripts/mutation-loop.mjs` | `@mizchi/mutator` + Vitest 5 用 Node.js 24+ 自動検出ラッパー CLI（`doctor` / `install` / `vitest` / `diff` / `agent`） | 正本から上書き同期 |
 | `.baynex/harness/templates/ops/` | スタック別運用マニフェスト・構造化ロガー・ヘルスチェック WF・Safe Outputs 2 ジョブ分離 WF・Flutter/Android オフロード WF・ランブック・`.gitignore` ひな形 | 正本から上書き同期 |
 | `.baynex/harness/hooks/pre-commit` | 任意の軽量 Git hook | 正本から上書き同期 |
 | `.baynex/harness/manifest.json` | 同期メタデータ・SHA-256 ダイジェスト | 正本から更新 |

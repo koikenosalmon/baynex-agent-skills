@@ -1,0 +1,88 @@
+name: Mutation Test Advisory
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'test/mutation/**'
+      - 'mutator.config.ts'
+      - 'mutator.accepted.json'
+      - 'tools/mutator/**'
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'Git ref for --since diff (leave empty for full run)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-advisory-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-advisory:
+    name: Mutation test (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/mutator/package-lock.json
+      - name: Install isolated mutation tooling
+        run: npm ci --prefix tools/mutator --ignore-scripts --no-audit --no-fund
+      - name: Restore mutator cache
+        uses: actions/cache@v4
+        with:
+          path: .mutator
+          key: mutator-${{ runner.os }}-${{ github.base_ref || github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            mutator-${{ runner.os }}-${{ github.base_ref || github.ref_name }}-
+            mutator-${{ runner.os }}-
+      - name: Run advisory diff mutation test
+        id: mutator
+        run: |
+          mkdir -p .mutator
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            REF="${{ github.event.pull_request.base.sha }}"
+            node .baynex/harness/scripts/mutation-loop.mjs --since "$REF" --reporter agent --time-budget 180 > .mutator/agent.json 2> .mutator/run.log || true
+          elif [ -n "${{ inputs.since }}" ]; then
+            node .baynex/harness/scripts/mutation-loop.mjs --since "${{ inputs.since }}" --reporter agent --time-budget 180 > .mutator/agent.json 2> .mutator/run.log || true
+          else
+            node .baynex/harness/scripts/mutation-loop.mjs --reporter agent --time-budget 180 > .mutator/agent.json 2> .mutator/run.log || true
+          fi
+          cat .mutator/run.log
+          node --input-type=module <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          import { readFileSync } from 'node:fs';
+          try {
+            const report = JSON.parse(readFileSync('.mutator/agent.json', 'utf8'));
+            const pct = typeof report.score === 'number' ? `${(report.score * 100).toFixed(1)}%` : 'n/a';
+            const c = report.counts || {};
+            const n = (upper, lower) => c[upper] ?? c[lower] ?? 0;
+            console.log('## Mutation Test Advisory Report\n');
+            console.log(`- Score: **${pct}** (non-blocking advisory)`);
+            console.log(`- Counts: killed=${n('Killed', 'killed')}, survived=${n('Survived', 'survived')}, noCoverage=${n('NoCoverage', 'noCoverage')}, timeout=${n('Timeout', 'timeout')}, compileError=${n('CompileError', 'compileError')}, ignored=${n('Ignored', 'ignored')}`);
+            console.log(`- Open gaps: ${(report.gaps || []).length}`);
+          } catch {
+            console.log('## Mutation Test Advisory Report\n\n- No JSON report generated (see run log).');
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-advisory-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            .mutator/agent.json
+            .mutator/run.log

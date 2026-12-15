@@ -15,6 +15,7 @@ description: 共通開発ハーネスのタスク（調査・バグ修正・機�
 | バグ修正 | 不具合の再現・根本原因特定・最小修正・再検証 | [playbooks/bug-fix.md](playbooks/bug-fix.md) |
 | 機能実装 | 新機能・仕様変更の最小垂直スライス実装 | [playbooks/feature.md](playbooks/feature.md) |
 | リファクタリング | 外部挙動を変えない構造整理・重複削減・分割 | [playbooks/refactoring.md](playbooks/refactoring.md) |
+| ミューテーションテスト改善ループ | コアロジック変更・リファクタ・テスト品質補強（`--since` / `--reporter agent` / `--only` / `accept`） | [playbooks/mutation-test-loop.md](playbooks/mutation-test-loop.md) |
 | 波及・安全確認 | 変更が壊しうる範囲の洗い出しと安全根拠の実行証明 | [playbooks/blast-radius.md](playbooks/blast-radius.md) |
 | 判断AIデザインレビュー＆UI/UX セルフレビュー | デザインモックアップ・実画面スクショ・UI 差分をオーナーへ提示する前（CI 不要・必須） | [playbooks/ui-self-review.md](playbooks/ui-self-review.md) |
 | PR・CI・マージ・反映 | PR 作成・CI 監視・レビュー対応・`main` マージ・配備確認 | [playbooks/pr-delivery.md](playbooks/pr-delivery.md) |
@@ -34,4 +35,4 @@ description: 共通開発ハーネスのタスク（調査・バグ修正・機�
 5. **コンテキストを守る（`Guard the Context Window`）。** 1〜数ファイルの変更や単一検証は直接実行する。大量探索・独立並列タスク・別視点レビューだけサブエージェントへ分離し、メインには要約と実測証拠だけ持ち帰る。
 6. **原則の適用を可視化する。** 判断を変えた原則があれば、最終報告で「どの原則でどの選択を変えたか」を簡潔に添える。
 7. **簡潔で具体的な報告を書く。** 結論とユーザー/システムへの影響を先に書き、根拠パス・コマンド・残件を明記する。
-8. **デザイン提示前は必ず判断AIレビューを通す。** PR 前・モックアップ段階・スクショ共有を含め、オーナーへデザイン案や画面を提示する前に必ず MCP `review_design` または `.baynex/harness/scripts/design-review.mjs` を実行し、`blockingIssues` と AI感を解消して合格してから提示する。
+8. **デザイン提示前は必ず判断AIレビューを通す。** PR 前・モックアップ段階・スクショ共有を含め、オーナーへデザイン案や画面を提示する前に必ず MCP `review_design`（純粋な Gemini Decisions API `gemini-decision-1`）または `.baynex/harness/scripts/design-review.mjs` を実行し、NO となったルールは呼び出し側エージェント自身が画面とコードを調査・修正して再レビューし、合格（`readyForOwner: true`）してから提示する。

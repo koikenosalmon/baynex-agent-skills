@@ -1,13 +1,18 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "291fd6e1b1c63efcc6727099f0bcffefa317667c",
-  "exportedAt": "2026-12-11T00:45:15.702Z",
+  "sourceCommit": "b483289b89030d0ce4e42bd126181be2ec0e7420",
+  "exportedAt": "2026-12-15T23:57:56.359Z",
   "kitRepository": "koikenosalmon/baynex-agent-skills",
   "files": [
     {
       "path": ".github/workflows/decisions-pr-review.yml",
-      "sha256": "32de2eed96dfca11256382dc5d9653589628f2aa0c55d21161682bdd7b79efe8",
-      "bytes": 8590
+      "sha256": "87216ad645566b5ba417dd6698c5087ac6fb357b657be546887605a0b1f5ccd1",
+      "bytes": 8569
+    },
+    {
+      "path": ".github/workflows/feature-5pillars-sync.yml",
+      "sha256": "d304c865df2057dcf41311a12b7cdf8ed551a37786c2e9a9ca557b220792e71d",
+      "bytes": 8273
     },
     {
       "path": "harness/CLOUD_COST_STANDARD.md",
@@ -21,13 +26,13 @@
     },
     {
       "path": "harness/COMMON_HARNESS.md",
-      "sha256": "a8a049f9ad5122e9348b296654bdc5e4135d26cd5678b96fca715b318c6afa60",
-      "bytes": 7212
+      "sha256": "c3cf69874e99b36e21e91b60f844bca3450f37932d4b748ee4149e68b424f61b",
+      "bytes": 7479
     },
     {
       "path": "harness/DESIGN_REVIEW_MCP.md",
-      "sha256": "cf1ca31ea02e6c174a38469863f7bcf6227c02faaa372564ce62cab7c897624c",
-      "bytes": 6556
+      "sha256": "43b23a79c5433e9274b1d7145bcdfe2f82072ad2d8a9a4eddb26e7c4e1d3fc43",
+      "bytes": 7286
     },
     {
       "path": "harness/ERROR_MONITORING_GUIDE.md",
@@ -35,9 +40,19 @@
       "bytes": 5127
     },
     {
+      "path": "harness/FEATURE_MAP_5PILLARS_GUIDE.md",
+      "sha256": "8d315471cad230af77863375a1def3549345d598708ff8feb3163554a4fc96e7",
+      "bytes": 3693
+    },
+    {
       "path": "harness/hooks/pre-commit",
       "sha256": "e6058623c50cff355fd2e2b97ff4aa47824d7a4de82528df207a55f8e908071b",
       "bytes": 407
+    },
+    {
+      "path": "harness/MUTATION_TESTING_GUIDE.md",
+      "sha256": "efa38e8cabef2640128cc3c4acc65bdcb139212c41ac4b7f00b4813aa611eec0",
+      "bytes": 4445
     },
     {
       "path": "harness/OPERATIONS_STANDARD.md",
@@ -51,13 +66,28 @@
     },
     {
       "path": "harness/README.md",
-      "sha256": "5c8dfc7c3281308e0df12ab8f380d00746cef95cae7f2472d6acf3a2e331da0a",
-      "bytes": 10186
+      "sha256": "d76fa0c028fc8988acdf0a29e947bad0f9172cb5cf57cafb741179ada4c93908",
+      "bytes": 11810
+    },
+    {
+      "path": "harness/scripts/baynex-e2e-sync.mjs",
+      "sha256": "935ea16100ef495a48675d539c992f39c656bcc748e4a5292ee3a07223c29e59",
+      "bytes": 16826
+    },
+    {
+      "path": "harness/scripts/baynex-explainer-sync.mjs",
+      "sha256": "7c7181892c04b803b55ba09c7194f2af2a5b537242ceb9913adacb415f452575",
+      "bytes": 30108
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "914df29e0e5b88d37d612fe4218c029c3292d68be92328e1afca34cf2bb34637",
-      "bytes": 33556
+      "sha256": "e1f72ab5e3354c289ad0a8d504ecdb90a922cf3160da93d4df17d39ab2bd66ba",
+      "bytes": 36429
+    },
+    {
+      "path": "harness/scripts/baynex-ui-sync.mjs",
+      "sha256": "5853bc5bd5712ab232270f65c992ee7dcbb15febce67612b97c83564a540b891",
+      "bytes": 9689
     },
     {
       "path": "harness/scripts/cf-issue-triage.mjs",
@@ -71,13 +101,28 @@
     },
     {
       "path": "harness/scripts/design-review.mjs",
-      "sha256": "f419ebe035573ba2d492987a6728c665d3f697e6b676042128eccef1da2690f0",
-      "bytes": 33594
+      "sha256": "2159ce6bbd1efe60e39ff289ad849972653de6d1c18214e341d802ab99a65fab",
+      "bytes": 35033
+    },
+    {
+      "path": "harness/scripts/feature-manifest.mjs",
+      "sha256": "30912e894cdd315fcf010257fdf2eebd8f1526023bb04a262ee12b4a3d1a52c2",
+      "bytes": 16226
+    },
+    {
+      "path": "harness/scripts/feature-sync-client.mjs",
+      "sha256": "d547c40a106d0d39770cb44605b91bd3230b1fd99185587ba1f95ec874d1b874",
+      "bytes": 11807
     },
     {
       "path": "harness/scripts/mac-resource-guard.mjs",
       "sha256": "5533a9697e27ceec5b57d02004f42dc633edb065b08a9cc4ebab793a48b4a3a5",
       "bytes": 15832
+    },
+    {
+      "path": "harness/scripts/mutation-loop.mjs",
+      "sha256": "b6163304515c7414f0cdf19cc8d5fc922b998a2f2977df67f856d80b6e467ae2",
+      "bytes": 9330
     },
     {
       "path": "harness/scripts/ops-check.mjs",
@@ -88,6 +133,11 @@
       "path": "harness/scripts/quality-gate.mjs",
       "sha256": "c6828a2a49103e8d471daabe52d98b6fd3483f991b107b90537149370020c0a3",
       "bytes": 19777
+    },
+    {
+      "path": "harness/scripts/report-test-results.mjs",
+      "sha256": "40af18f2b6b0b3d30fd6b94a79b4d9fffdc843718502a70ddda1126be5267268",
+      "bytes": 19772
     },
     {
       "path": "harness/scripts/safe-outputs-validator.mjs",
@@ -140,6 +190,11 @@
       "bytes": 1306
     },
     {
+      "path": "harness/skills/baynex-dev/playbooks/mutation-test-loop.md",
+      "sha256": "9e29f06b0b42cbf6bb976ab641c8ed0cf42a9a1c42855f4e69e875794e682339",
+      "bytes": 7236
+    },
+    {
       "path": "harness/skills/baynex-dev/playbooks/pr-delivery.md",
       "sha256": "6794c9bc85a42b3d7d63d0953606ac5a7ed841389eaa6f6bd7c8f620664c2669",
       "bytes": 2502
@@ -151,8 +206,8 @@
     },
     {
       "path": "harness/skills/baynex-dev/playbooks/ui-self-review.md",
-      "sha256": "c56e549d42b99d82a91835265e2f4779c73c9fb52b1674ea0e552971840c4845",
-      "bytes": 11043
+      "sha256": "846855bde7bce8fa5e9f8fd643ecd0d6cd359bc9eb86849b8bbd293fe7593112",
+      "bytes": 11624
     },
     {
       "path": "harness/skills/baynex-dev/references/correct-and-verify.md",
@@ -166,8 +221,8 @@
     },
     {
       "path": "harness/skills/baynex-dev/SKILL.md",
-      "sha256": "970ead669bb7c54defd0b98e624e07e0860750f7d774eb1b563ec0808271b3bc",
-      "bytes": 4769
+      "sha256": "3be862ac005aa1bc0402ff5d93d0de573d0446160a89bf868abb6be791aed464",
+      "bytes": 5191
     },
     {
       "path": "harness/skills/baynex-dev/ui-review/data/app-interface.csv",
@@ -295,6 +350,11 @@
       "bytes": 805
     },
     {
+      "path": "harness/templates/caller-feature-5pillars-sync.yml",
+      "sha256": "069d6ced7c408ed2258e49d4ba6bd6cb3406fa2f770fe2c4a6a567e46d67b112",
+      "bytes": 896
+    },
+    {
       "path": "harness/templates/error-monitor/flutter/baynex_error_monitor.dart",
       "sha256": "9bd459a25dd9755cc2466157f56b2d4314cb8d6f35a1ef4af3990a2904d10d1b",
       "bytes": 14351
@@ -323,6 +383,16 @@
       "path": "harness/templates/ops/gitignore.harness-stash",
       "sha256": "a1e7c2107939b278cbf12daf4b1388a55be6d13e7b11672d6d069b61315b9c06",
       "bytes": 81
+    },
+    {
+      "path": "harness/templates/ops/gitignore.mutator",
+      "sha256": "4fc4175361cfc1fde95267b86712e4d42618b000a823bc1b0c9aff5a6b9e9e13",
+      "bytes": 64
+    },
+    {
+      "path": "harness/templates/ops/mutation-advisory.yml",
+      "sha256": "80dfea3f7952294f86e7a6cad945f0230bfdd348d5d3e55e3065b14c4455a5cb",
+      "bytes": 3606
     },
     {
       "path": "harness/templates/ops/ops-automation.cloudflare-d1.json",
@@ -361,8 +431,18 @@
     },
     {
       "path": "harness/templates/review-lint.minimal.json",
-      "sha256": "9dbbc9f41bef471660977b10c9dbc16efac642e5ea4e4548d5ee72d5250be0ca",
-      "bytes": 1729
+      "sha256": "28beb5c41b39bebf7272ba0b51bc99d45ea47d8cf050609eb4f98e89bcc51b89",
+      "bytes": 2016
+    },
+    {
+      "path": "harness/templates/ui-capture/flutter/bx_ui_capture.dart",
+      "sha256": "8755424c4828839fc0b7626827f519ff78640075632e8b3ee26c1592ac649393",
+      "bytes": 3321
+    },
+    {
+      "path": "harness/templates/ui-capture/playwright/bx-ui-capture.mjs",
+      "sha256": "137e4ce6044a50f2bbff94fc01fa72ba434583ca5e9a6d1122168f0eadd6dabb",
+      "bytes": 2545
     },
     {
       "path": "review-lint/bin/pr-review.mjs",
@@ -555,6 +635,11 @@
       "bytes": 1306
     },
     {
+      "path": "skills/baynex-dev/playbooks/mutation-test-loop.md",
+      "sha256": "9e29f06b0b42cbf6bb976ab641c8ed0cf42a9a1c42855f4e69e875794e682339",
+      "bytes": 7236
+    },
+    {
       "path": "skills/baynex-dev/playbooks/pr-delivery.md",
       "sha256": "6794c9bc85a42b3d7d63d0953606ac5a7ed841389eaa6f6bd7c8f620664c2669",
       "bytes": 2502
@@ -566,8 +651,8 @@
     },
     {
       "path": "skills/baynex-dev/playbooks/ui-self-review.md",
-      "sha256": "c56e549d42b99d82a91835265e2f4779c73c9fb52b1674ea0e552971840c4845",
-      "bytes": 11043
+      "sha256": "846855bde7bce8fa5e9f8fd643ecd0d6cd359bc9eb86849b8bbd293fe7593112",
+      "bytes": 11624
     },
     {
       "path": "skills/baynex-dev/references/correct-and-verify.md",
@@ -581,8 +666,8 @@
     },
     {
       "path": "skills/baynex-dev/SKILL.md",
-      "sha256": "970ead669bb7c54defd0b98e624e07e0860750f7d774eb1b563ec0808271b3bc",
-      "bytes": 4769
+      "sha256": "3be862ac005aa1bc0402ff5d93d0de573d0446160a89bf868abb6be791aed464",
+      "bytes": 5191
     },
     {
       "path": "skills/baynex-dev/ui-review/data/app-interface.csv",
