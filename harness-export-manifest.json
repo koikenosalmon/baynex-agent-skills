@@ -11,8 +11,8 @@
     },
     {
       "path": ".github/workflows/feature-5pillars-sync.yml",
-      "sha256": "d304c865df2057dcf41311a12b7cdf8ed551a37786c2e9a9ca557b220792e71d",
-      "bytes": 8273
+      "sha256": "10227867c3cb4a6f83b1c23654c45c57f9c172dedd9312db801328680426cd9d",
+      "bytes": 8381
     },
     {
       "path": "harness/CLOUD_COST_STANDARD.md",
@@ -111,8 +111,8 @@
     },
     {
       "path": "harness/scripts/feature-sync-client.mjs",
-      "sha256": "7f033fbae032fd71e4553a317f9aff52a4e889cb0ac997bf2d7ba837d38166a0",
-      "bytes": 11954
+      "sha256": "48ae02eaf1ad15679d374e44a30e280bc21cfbc96fcfab67848ef4d3941c07dc",
+      "bytes": 12178
     },
     {
       "path": "harness/scripts/mac-resource-guard.mjs",
