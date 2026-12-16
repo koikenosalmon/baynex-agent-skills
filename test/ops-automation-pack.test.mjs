@@ -45,8 +45,10 @@ function initGitRepo(dir, branch = 'main') {
   return git;
 }
 
-test('harness version is 1.7.0 and operations review layer, conventions, and ops-health-check template are configured', async () => {
-  assert.equal(HARNESS_VERSION, '1.7.0');
+test('harness version is 1.7.1, decisionModel is gemini-decision-2, and operations review layer, conventions, and ops-health-check template are configured', async () => {
+  assert.equal(HARNESS_VERSION, '1.7.1');
+  const geminiDecisionsSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/gemini-decisions.mjs'), 'utf8');
+  assert.match(geminiDecisionsSrc, /export const decisionModel = 'gemini-decision-2';/);
   const reviewLayersSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/review-layers.mjs'), 'utf8');
   assert.match(reviewLayersSrc, /\['operations',\s*\['migrations',\s*'seeds',\s*'ops',\s*'monitoring',\s*'security'\]/);
 

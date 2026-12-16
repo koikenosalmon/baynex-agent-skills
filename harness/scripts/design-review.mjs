@@ -53,7 +53,7 @@ const REVIEW_ID_SCHEMA = Object.freeze({
 export const DESIGN_REVIEW_STDIO_MCP_TOOLS = Object.freeze([
   {
     name: 'review_design',
-    description: 'Run an independent pure Gemini Decisions API (gemini-decision-1, zero generative model calls) multimodal design review outside CI for any project before showing mockups, wireframes, screenshots, or UI code to the owner. Accepts local image file paths via imagePaths (or imageFiles with metadata), Base64-encodes them locally before calling Baynex MCP, and returns NO rule IDs, probabilities, target image attribution, cache/cost metrics, and remediation guidance for the calling agent to inspect, fix, and re-review.',
+    description: 'Run an independent pure Gemini Decisions API (gemini-decision-2, zero generative model calls) multimodal design review outside CI for any project before showing mockups, wireframes, screenshots, or UI code to the owner. Accepts local image file paths via imagePaths (or imageFiles with metadata), Base64-encodes them locally before calling Baynex MCP, and returns NO rule IDs, probabilities, target image attribution, cache/cost metrics, and remediation guidance for the calling agent to inspect, fix, and re-review.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

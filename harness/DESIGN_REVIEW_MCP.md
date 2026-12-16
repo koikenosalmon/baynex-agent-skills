@@ -1,6 +1,6 @@
 # MCP Design Review Guide（CI 外から呼べる判断AIデザインレビュー）
 
-PR や CI を経由せず、**デザインモックアップ提案・画面ラフ・実画面スクリーンショット・UI 差分をオーナーへ提示する前**に、Baynex の独立した**純粋な判断AI（Gemini Decisions API `gemini-decision-1`・生成モデル呼び出しゼロ）**によるデザインレビュー（`review_design` MCP ツール）を実行するための共通ガイドです。
+PR や CI を経由せず、**デザインモックアップ提案・画面ラフ・実画面スクリーンショット・UI 差分をオーナーへ提示する前**に、Baynex の独立した**純粋な判断AI（Gemini Decisions API `gemini-decision-2`・生成モデル呼び出しゼロ）**によるデザインレビュー（`review_design` MCP ツール）を実行するための共通ガイドです。
 
 ## 1. いつ必ず実行するか（運用ガードレール）
 
@@ -10,7 +10,7 @@ PR や CI を経由せず、**デザインモックアップ提案・画面ラ�
 - 実装後の実画面スクリーンショットをオーナー確認・受入依頼へ出す前（`--stage screenshot`）
 - UI 変更 PR や画面改修の差分を提示する前（`--stage ui_diff`）
 
-> 判定は純粋な Gemini Decisions API（`gemini-decision-1`）で各ルール（正本 18 ルール＋呼び出し元の `projectRules`）の YES/NO と確信度・違反確率・対象画像を判定します。**生成モデルは一切呼び出しません**。NO（`blockingIssues`：明確な AI感・引き算不足・課題と次アクションの即時理解性不足〔`R-COP-09`〕・過度な無機質化/業務フォーム化〔`R-LAY-14`〕・視認性/コントラスト/タップ領域/レイアウト破綻・UX 欠陥・プロジェクト固有ルール違反）が返った場合は、返却されるルール ID・判定基準・`remediationGuidance` に基づき、**呼び出し側エージェント（Antigravity 等）自身が該当スクリーンショットと UI コードを確認して原因特定・修正し、再度 `review_design` を実行**してください。同一入力の再送時は `input_digest` キャッシュが再利用されます（`cacheHit: true`）。好みの差や境界シグナル（`nonBlockingSuggestions`）ではハード停止しません。
+> 判定は純粋な Gemini Decisions API（`gemini-decision-2`）で各ルール（正本 18 ルール＋呼び出し元の `projectRules`）の YES/NO と確信度・違反確率・対象画像を判定します。**生成モデルは一切呼び出しません**。NO（`blockingIssues`：明確な AI感・引き算不足・課題と次アクションの即時理解性不足〔`R-COP-09`〕・過度な無機質化/業務フォーム化〔`R-LAY-14`〕・視認性/コントラスト/タップ領域/レイアウト破綻・UX 欠陥・プロジェクト固有ルール違反）が返った場合は、返却されるルール ID・判定基準・`remediationGuidance` に基づき、**呼び出し側エージェント（Antigravity 等）自身が該当スクリーンショットと UI コードを確認して原因特定・修正し、再度 `review_design` を実行**してください。同一入力の再送時は `input_digest` キャッシュが再利用されます（`cacheHit: true`）。好みの差や境界シグナル（`nonBlockingSuggestions`）ではハード停止しません。
 
 ## 2. 方法 A: ローカル CLI から 1 コマンドで投げる（CI 不要）
 

@@ -10,7 +10,7 @@ import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 import { computeStashStats, pruneStashDir } from './stash-run.mjs';
 import { initFeatureManifest, loadAndValidateManifest } from './feature-manifest.mjs';
 
-export const HARNESS_VERSION = '1.7.0';
+export const HARNESS_VERSION = '1.7.1';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
