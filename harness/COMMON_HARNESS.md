@@ -13,6 +13,7 @@
 | 共通の緩いコード基準・検証方針 | [CODE_STANDARDS_COMMON.md](CODE_STANDARDS_COMMON.md) |
 | 開発・運用自動化の全体青写真と 5 領域標準契約（Migrate/Seed/Observe/Secure/Release） | [OPS_AUTOMATION_BLUEPRINT.md](OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](OPERATIONS_STANDARD.md) |
 | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | [CLOUD_COST_STANDARD.md](CLOUD_COST_STANDARD.md) |
+| 高速ミューテーションテスト導入・AI 改善ループ（`@mizchi/mutator` + Vitest 5） | [MUTATION_TESTING_GUIDE.md](MUTATION_TESTING_GUIDE.md) / [skills/baynex-dev/playbooks/mutation-test-loop.md](skills/baynex-dev/playbooks/mutation-test-loop.md) |
 | プロジェクト固有 ID・制約・ビルド/テスト/配備手順 | リポジトリルートの `AGENTS.md`（管理ブロック外） |
 
 ## 2. ステアリング原則（pstack 適応・詳細: [principles.md](skills/baynex-dev/references/principles.md)）

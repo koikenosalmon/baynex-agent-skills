@@ -1,0 +1,472 @@
+#!/usr/bin/env node
+// Component 4: M:N E2E Video Marker v2 Parser & Upload Sync CLI
+// Parses `@@BX_E2E_START@@` / `@@BX_E2E_STEP@@` / `@@BX_E2E_END@@` (plus legacy
+// `@@E2E_START@@` / `@@E2E_END@@`) to derive M:N feature chapter timestamps,
+// optionally transcodes MP4 for instant mobile playback, and uploads via
+// `POST /api/ci/v1/e2e-videos/prepare` -> signed PUT -> `complete` (or MCP).
+
+import { spawnSync } from 'node:child_process';
+import { mkdir, readFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import {
+  DEFAULT_API_ORIGIN,
+  DEFAULT_MANIFEST_PATH,
+  callWorkExecMcp,
+  getGitHeadSha,
+  isCliEntrypoint,
+  postCiJson,
+  putSignedBinary,
+  resolveAuthContext,
+  sha256Hex,
+} from './feature-sync-client.mjs';
+import { loadAndValidateManifest, normalizeStateKind } from './feature-manifest.mjs';
+
+function parseMarkerPayload(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith('{')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return { raw: trimmed };
+    }
+  }
+  const out = {};
+  for (const part of trimmed.split(/\s+/)) {
+    const eq = part.indexOf('=');
+    if (eq > 0) out[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  if (Object.keys(out).length === 0) out.scenarioKey = trimmed;
+  return out;
+}
+
+function extractLeadingTimestampMs(line) {
+  const iso = line.match(/(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)/);
+  if (iso) {
+    const ms = Date.parse(iso[1]);
+    if (Number.isFinite(ms)) return ms;
+  }
+  const bracket = line.match(/^\[(\d+(?:\.\d+)?)s?\]/);
+  if (bracket) return Math.round(Number.parseFloat(bracket[1]) * 1000);
+  return null;
+}
+
+/**
+ * Parses v2 (`@@BX_E2E_START/STEP/END@@`) and legacy (`@@E2E_START/END@@`) log lines
+ * into scenario descriptors with M:N `featureLinks` (`startSec`, `endSec`, `stateKind`).
+ */
+export function parseE2eMarkers(logText, { videoDurationSec = null, defaultSurface = 'default' } = {}) {
+  const scenarios = [];
+  let current = null;
+  const markerRe = /@@(BX_E2E_START|BX_E2E_STEP|BX_E2E_END|E2E_START|E2E_END)(?::([\s\S]*?)@@|@@\s*(.*))/;
+
+  const finalizeScenario = (endMeta = {}, endTsMs = null) => {
+    if (!current) return;
+    const totalDur = endMeta.durationSec != null && Number.isFinite(Number(endMeta.durationSec))
+      ? Number(endMeta.durationSec)
+      : (videoDurationSec != null && Number.isFinite(Number(videoDurationSec))
+        ? Number(videoDurationSec)
+        : (endTsMs !== null && current.startTsMs !== null
+          ? Math.max(0, (endTsMs - current.startTsMs) / 1000)
+          : null));
+
+    const steps = current.steps;
+    const links = [];
+
+    if (steps.length > 0) {
+      for (let i = 0; i < steps.length; i += 1) {
+        const st = steps[i];
+        const nextSt = steps[i + 1] || null;
+        const startSec = Number(st.startSec.toFixed(2));
+        const endSec = nextSt
+          ? Number(nextSt.startSec.toFixed(2))
+          : (totalDur !== null ? Number(Math.max(startSec, totalDur).toFixed(2)) : null);
+        const featureKeys = Array.isArray(st.features) && st.features.length > 0
+          ? st.features
+          : (st.featureKey ? [st.featureKey] : []);
+        for (const fk of featureKeys) {
+          links.push({
+            featureKey: fk,
+            appSurface: st.surface || st.appSurface || current.appSurface || defaultSurface,
+            stateKind: normalizeStateKind(st.stateKind || current.stateKind),
+            stateLabel: st.label || st.stateLabel || (normalizeStateKind(st.stateKind || current.stateKind) === 'normal' ? '通常' : st.stateKind),
+            startSec,
+            ...(endSec !== null ? { endSec } : {}),
+          });
+        }
+      }
+    }
+
+    // Ensure any top-level declared `features` not covered by explicit steps still receive a 0s link.
+    const covered = new Set(links.map((l) => l.featureKey));
+    for (const fk of current.declaredFeatures) {
+      if (!covered.has(fk)) {
+        links.push({
+          featureKey: fk,
+          appSurface: current.appSurface || defaultSurface,
+          stateKind: current.stateKind,
+          stateLabel: current.stateKind === 'normal' ? '通常' : current.stateKind,
+          startSec: 0,
+          ...(totalDur !== null ? { endSec: Number(totalDur.toFixed(2)) } : {}),
+        });
+      }
+    }
+
+    // Deduplicate by (featureKey, appSurface, stateKind), keeping the earliest startSec.
+    const dedup = new Map();
+    for (const l of links) {
+      const key = `${l.featureKey}::${l.appSurface}::${l.stateKind}`;
+      if (!dedup.has(key) || l.startSec < dedup.get(key).startSec) {
+        dedup.set(key, l);
+      }
+    }
+
+    scenarios.push({
+      scenarioKey: current.scenarioKey,
+      title: current.title,
+      description: current.description,
+      appSurface: current.appSurface,
+      primaryStateKind: current.stateKind,
+      status: endMeta.status || 'passed',
+      durationSec: totalDur ?? 0,
+      featureLinks: [...dedup.values()].sort((a, b) => a.startSec - b.startSec),
+    });
+    current = null;
+  };
+
+  for (const line of String(logText || '').split(/\r?\n/)) {
+    const m = line.match(markerRe);
+    if (!m) continue;
+    const tag = m[1];
+    const payload = parseMarkerPayload(m[2] ?? m[3] ?? '');
+    const lineTsMs = Number.isFinite(Number(payload.timestampMs))
+      ? Number(payload.timestampMs)
+      : extractLeadingTimestampMs(line);
+
+    if (tag === 'BX_E2E_START' || tag === 'E2E_START') {
+      if (current) finalizeScenario({}, lineTsMs);
+      const scenarioKey = String(payload.scenarioKey || payload.scenario || payload.id || `e2e-${scenarios.length + 1}`);
+      const declaredFeatures = Array.isArray(payload.features)
+        ? payload.features.map(String)
+        : (payload.featureKey ? [String(payload.featureKey)] : []);
+      current = {
+        scenarioKey,
+        title: String(payload.title || scenarioKey),
+        description: String(payload.description || ''),
+        appSurface: String(payload.surface || payload.appSurface || defaultSurface),
+        stateKind: normalizeStateKind(payload.stateKind || 'normal'),
+        declaredFeatures,
+        startTsMs: lineTsMs,
+        steps: [],
+      };
+    } else if (tag === 'BX_E2E_STEP' && current) {
+      let startSec = 0;
+      if (Number.isFinite(Number(payload.offsetSec))) {
+        startSec = Math.max(0, Number(payload.offsetSec));
+      } else if (Number.isFinite(Number(payload.startSec))) {
+        startSec = Math.max(0, Number(payload.startSec));
+      } else if (Number.isFinite(Number(payload.t))) {
+        startSec = Math.max(0, Number(payload.t));
+      } else if (lineTsMs !== null && current.startTsMs !== null) {
+        startSec = Math.max(0, (lineTsMs - current.startTsMs) / 1000);
+      }
+      current.steps.push({
+        featureKey: payload.featureKey ? String(payload.featureKey) : null,
+        features: Array.isArray(payload.features) ? payload.features.map(String) : null,
+        surface: payload.surface || payload.appSurface || null,
+        stateKind: payload.stateKind || null,
+        label: payload.label || payload.stateLabel || '',
+        startSec,
+      });
+    } else if (tag === 'BX_E2E_END' || tag === 'E2E_END') {
+      finalizeScenario(payload, lineTsMs);
+    }
+  }
+  if (current) finalizeScenario({}, null);
+
+  return scenarios;
+}
+
+export function transcodeMobileMp4(inputPath, outputDir) {
+  const stem = basename(inputPath).replace(/\.[^.]+$/, '');
+  const outMp4 = join(outputDir, `${stem}.mobile.mp4`);
+  const outThumb = join(outputDir, `${stem}.thumb.png`);
+
+  const enc = spawnSync('ffmpeg', [
+    '-y',
+    '-i', inputPath,
+    '-c:v', 'libx264',
+    '-pix_fmt', 'yuv420p',
+    '-movflags', '+faststart',
+    '-vf', 'scale=720:-2',
+    '-an',
+    outMp4,
+  ], { encoding: 'utf8', timeout: 120_000 });
+  if (enc.status !== 0) {
+    throw new Error(`ffmpeg_transcode_failed:${(enc.stderr || '').slice(-400)}`);
+  }
+
+  const th = spawnSync('ffmpeg', [
+    '-y',
+    '-i', outMp4,
+    '-ss', '00:00:01',
+    '-vframes', '1',
+    outThumb,
+  ], { encoding: 'utf8', timeout: 30_000 });
+
+  const probe = spawnSync('ffprobe', [
+    '-v', 'error',
+    '-show_entries', 'format=duration',
+    '-of', 'csv=p=0',
+    outMp4,
+  ], { encoding: 'utf8', timeout: 15_000 });
+  const durationSec = Number.parseFloat((probe.stdout || '').trim()) || 0;
+
+  return {
+    videoPath: outMp4,
+    thumbnailPath: th.status === 0 ? outThumb : null,
+    durationSec,
+  };
+}
+
+export async function uploadE2eVideo({
+  videoPath,
+  thumbnailPath = null,
+  scenarioKey,
+  title,
+  description = '',
+  appSurface = 'default',
+  primaryStateKind = 'normal',
+  durationSec = 0,
+  featureLinks = [],
+  projectId = null,
+  commitSha = null,
+  releaseVersion = null,
+  manifestPath = DEFAULT_MANIFEST_PATH,
+  repoRoot = process.cwd(),
+  transcode = false,
+  authMode = 'auto',
+  apiOrigin = DEFAULT_API_ORIGIN,
+  mcpUrl = '',
+  envFile = '',
+  dryRun = false,
+  fetchImpl = globalThis.fetch,
+  env = process.env,
+} = {}) {
+  let manifest = null;
+  try {
+    const loaded = await loadAndValidateManifest(manifestPath, repoRoot);
+    if (loaded.validation.ok) manifest = loaded.manifest;
+  } catch {
+    manifest = null;
+  }
+
+  const resolvedProjectId = projectId || manifest?.projectId || env.BAYNEX_PROJECT_ID || '';
+  if (!resolvedProjectId && !dryRun) {
+    throw new Error('project_id_required: pass --project-id or set manifest.projectId');
+  }
+  const resolvedSha = commitSha || env.GITHUB_SHA || getGitHeadSha(repoRoot) || null;
+
+  let activeVideoPath = resolve(repoRoot, videoPath);
+  let activeThumbPath = thumbnailPath ? resolve(repoRoot, thumbnailPath) : null;
+  let activeDuration = Number(durationSec || 0);
+
+  if (transcode && !dryRun) {
+    const outDir = resolve(repoRoot, '.harness-stash/e2e-transcoded');
+    await mkdir(outDir, { recursive: true });
+    const res = transcodeMobileMp4(activeVideoPath, outDir);
+    activeVideoPath = res.videoPath;
+    if (!activeThumbPath && res.thumbnailPath) activeThumbPath = res.thumbnailPath;
+    if (res.durationSec > 0) activeDuration = res.durationSec;
+  }
+
+  const videoBytes = await readFile(activeVideoPath);
+  const videoSha = sha256Hex(videoBytes);
+  const mediaType = activeVideoPath.endsWith('.webm') ? 'video/webm' : 'video/mp4';
+
+  let thumbBytes = null;
+  if (activeThumbPath) {
+    thumbBytes = await readFile(activeThumbPath).catch(() => null);
+  }
+
+  const preparePayload = {
+    projectId: resolvedProjectId || 'dry-run-project',
+    scenarioKey,
+    title: title || scenarioKey,
+    description,
+    appSurface,
+    primaryStateKind: normalizeStateKind(primaryStateKind),
+    mediaType,
+    byteSize: videoBytes.byteLength,
+    sha256: videoSha,
+    durationSec: activeDuration,
+    ...(resolvedSha ? { commitSha: resolvedSha } : {}),
+    ...(releaseVersion ? { releaseVersion } : {}),
+    ...(thumbBytes ? { thumbnailByteSize: thumbBytes.byteLength } : {}),
+    featureLinks,
+  };
+
+  if (dryRun) {
+    return { ok: true, dryRun: true, preparePayload };
+  }
+
+  const auth = await resolveAuthContext({ mode: authMode, apiOrigin, mcpUrl, envFile, env, fetchImpl });
+
+  const prepared = auth.mode === 'oidc'
+    ? await postCiJson('/api/ci/v1/e2e-videos/prepare', preparePayload, auth, {
+      idempotencyKey: `e2e-prep-${resolvedProjectId}-${scenarioKey}-${videoSha.slice(0, 12)}`,
+      fetchImpl,
+    })
+    : await callWorkExecMcp('manage_feature_explainers', {
+      action: 'prepare_e2e_video',
+      ...preparePayload,
+    }, auth, { fetchImpl });
+
+  if (prepared.duplicate) {
+    return {
+      ok: true,
+      transport: auth.mode,
+      duplicate: true,
+      videoId: prepared.videoId,
+      featureLinksCount: featureLinks.length,
+    };
+  }
+
+  const contentUrl = prepared?.upload?.contentUrl;
+  if (!contentUrl) {
+    throw new Error(`e2e_prepare_missing_upload_url:${JSON.stringify(prepared)}`);
+  }
+  await putSignedBinary(contentUrl, videoBytes, { contentType: mediaType, auth, fetchImpl });
+
+  if (thumbBytes && prepared?.upload?.thumbnailUrl) {
+    await putSignedBinary(prepared.upload.thumbnailUrl, thumbBytes, {
+      contentType: 'image/png',
+      auth,
+      fetchImpl,
+    });
+  }
+
+  const completed = auth.mode === 'oidc'
+    ? await postCiJson('/api/ci/v1/e2e-videos/complete', {
+      projectId: resolvedProjectId,
+      videoId: prepared.videoId,
+    }, auth, { fetchImpl })
+    : await callWorkExecMcp('manage_feature_explainers', {
+      action: 'complete_e2e_video',
+      projectId: resolvedProjectId,
+      videoId: prepared.videoId,
+    }, auth, { fetchImpl });
+
+  return {
+    ok: true,
+    transport: auth.mode,
+    duplicate: false,
+    videoId: prepared.videoId,
+    featureLinksCount: featureLinks.length,
+    completed,
+  };
+}
+
+function parseCli(argv) {
+  const [command, ...rest] = argv;
+  const opts = {};
+  const flags = new Set(['transcode', 'dry-run', 'json']);
+  for (let i = 0; i < rest.length; i += 1) {
+    const tok = rest[i];
+    if (!tok.startsWith('--')) throw new Error(`unexpected_arg:${tok}`);
+    const eq = tok.indexOf('=');
+    if (eq !== -1) opts[tok.slice(2, eq)] = tok.slice(eq + 1);
+    else {
+      const k = tok.slice(2);
+      if (flags.has(k)) opts[k] = true;
+      else if (rest[i + 1] !== undefined) opts[k] = rest[++i];
+      else throw new Error(`missing_value:--${k}`);
+    }
+  }
+  return { command, opts };
+}
+
+async function main(argv) {
+  if (!argv.length || argv[0] === '--help' || argv[0] === '-h') {
+    console.log([
+      'Usage:',
+      '  baynex-e2e-sync parse --log <log-file> [--duration <sec>] [--surface <surface>]',
+      '  baynex-e2e-sync upload --video <mp4> --log <log-file> [--scenario <key>] [--thumbnail <png>] [--transcode] [--project-id <id>] [--commit-sha <sha>] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--dry-run]',
+    ].join('\n'));
+    return;
+  }
+  const { command, opts } = parseCli(argv);
+  const cwd = opts.target || process.cwd();
+
+  if (command === 'parse') {
+    if (!opts.log) throw new Error('missing_required:--log');
+    const logText = await readFile(resolve(cwd, opts.log), 'utf8');
+    const scenarios = parseE2eMarkers(logText, {
+      videoDurationSec: opts.duration ? Number(opts.duration) : null,
+      defaultSurface: opts.surface || 'default',
+    });
+    console.log(JSON.stringify({ ok: true, scenarios }, null, 2));
+    return;
+  }
+
+  if (command === 'upload') {
+    if (!opts.video) throw new Error('missing_required:--video');
+    let scenario = null;
+    if (opts.log) {
+      const logText = await readFile(resolve(cwd, opts.log), 'utf8');
+      const parsed = parseE2eMarkers(logText, {
+        videoDurationSec: opts.duration ? Number(opts.duration) : null,
+        defaultSurface: opts.surface || 'default',
+      });
+      scenario = opts.scenario
+        ? parsed.find((s) => s.scenarioKey === opts.scenario)
+        : parsed[0];
+    }
+    const featureLinks = scenario?.featureLinks?.length
+      ? scenario.featureLinks
+      : (opts.features
+        ? String(opts.features).split(',').map((fk) => ({
+          featureKey: fk.trim(),
+          appSurface: opts.surface || 'default',
+          stateKind: normalizeStateKind(opts['state-kind'] || 'normal'),
+          stateLabel: opts['state-label'] || '通常',
+          startSec: 0,
+        }))
+        : []);
+    if (featureLinks.length === 0) {
+      throw new Error('feature_links_required: provide --log with markers or --features <key1,key2>');
+    }
+    const result = await uploadE2eVideo({
+      videoPath: opts.video,
+      thumbnailPath: opts.thumbnail || null,
+      scenarioKey: opts.scenario || scenario?.scenarioKey || basename(opts.video, '.mp4'),
+      title: opts.title || scenario?.title || opts.scenario || basename(opts.video, '.mp4'),
+      description: opts.description || scenario?.description || '',
+      appSurface: opts.surface || scenario?.appSurface || 'default',
+      primaryStateKind: opts['state-kind'] || scenario?.primaryStateKind || 'normal',
+      durationSec: opts.duration ? Number(opts.duration) : (scenario?.durationSec || 0),
+      featureLinks,
+      projectId: opts['project-id'] || null,
+      commitSha: opts['commit-sha'] || null,
+      releaseVersion: opts['release-version'] || null,
+      manifestPath: opts.manifest || DEFAULT_MANIFEST_PATH,
+      repoRoot: cwd,
+      transcode: Boolean(opts.transcode),
+      authMode: opts.mode || 'auto',
+      apiOrigin: opts['api-origin'] || DEFAULT_API_ORIGIN,
+      mcpUrl: opts['mcp-url'] || '',
+      envFile: opts['env-file'] || '',
+      dryRun: Boolean(opts['dry-run']),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  throw new Error(`unknown_command:${command}`);
+}
+
+if (isCliEntrypoint(import.meta.url)) {
+  main(process.argv.slice(2)).catch((err) => {
+    console.error(JSON.stringify({ ok: false, error: err.message }));
+    process.exitCode = 2;
+  });
+}

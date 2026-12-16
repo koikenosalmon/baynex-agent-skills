@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { runQualityGate } from './quality-gate.mjs';
 import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 import { computeStashStats, pruneStashDir } from './stash-run.mjs';
+import { initFeatureManifest, loadAndValidateManifest } from './feature-manifest.mjs';
 
-export const HARNESS_VERSION = '1.5.0';
+export const HARNESS_VERSION = '1.7.0';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
@@ -80,8 +81,9 @@ export function renderAgentsManagedBlock({ kitRepo, kitRef }) {
     '- **緩いコード基準**: [CODE_STANDARDS_COMMON.md](.baynex/harness/CODE_STANDARDS_COMMON.md)',
     '- **運用自動化青写真・標準契約**: [OPS_AUTOMATION_BLUEPRINT.md](.baynex/harness/OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](.baynex/harness/OPERATIONS_STANDARD.md)',
     '- **クラウドコスト設計・監視標準**: [CLOUD_COST_STANDARD.md](.baynex/harness/CLOUD_COST_STANDARD.md)（D1/R2/DO/Workers のコスト設計と判断AIレビュー基準）',
-    '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・波及確認・判断AIデザインレビュー/UIセルフレビュー・PR 配送）',
+    '- **オンデマンド開発プレイブック**: [baynex-dev SKILL.md](.baynex/harness/skills/baynex-dev/SKILL.md)（調査・バグ修正・機能実装・リファクタ・ミューテーションテスト改善ループ・波及確認・判断AIデザインレビュー/UIセルフレビュー・PR 配送）',
     '- **オーナー提示前の判断AIデザインレビュー（CI 不要・必須）**: デザインモックアップ・実画面スクショ・UI 差分をオーナーへ提示する前は必ず MCP `review_design` または `node .baynex/harness/scripts/design-review.mjs --image <png>` を実行し、`blockingIssues` と AI感を解消して合格してから提示する（詳細: [DESIGN_REVIEW_MCP.md](.baynex/harness/DESIGN_REVIEW_MCP.md)）',
+    '- **機能マップ 5 観点自動同期基盤**: `.baynex/spec-manifest.json` v2・差分テスト取込・ヘッドレス UI 撮影・M:N E2E 動画・大機能 9:16 解説動画の共通 CLI / Reusable Workflow は [FEATURE_MAP_5PILLARS_GUIDE.md](.baynex/harness/FEATURE_MAP_5PILLARS_GUIDE.md) を参照',
     '- **最小品質・運用安全ゲート**: `node .baynex/harness/scripts/quality-gate.mjs` / `node .baynex/harness/scripts/ops-check.mjs`（構文・NUL・秘密情報・無注釈破壊的 DDL・全開放ルールのみ機械ブロック）',
     '- **コンテキスト分離（Strands Stash 型 Progressive Disclosure）**: 長大なビルド・テスト・監査・E2E 出力は `node .baynex/harness/scripts/stash-run.mjs -- <cmd>` で `.harness-stash/` へ自動退避し、要点プレビューと退避パスのみ LLM へ返す（KPI 集計: `--stats`、清掃: `--prune`）',
     '- **ステアリング原則（詳細: [principles.md](.baynex/harness/skills/baynex-dev/references/principles.md)）**: Subtract Before You Add / Foundational Thinking / Boundary Discipline / Fix Root Causes / Prove It Works / Test Behavior, Not Implementation / Sequence Verifiable Units / Guard the Context Window / Never Block on the Human / Encode Lessons in Structure',
@@ -194,17 +196,45 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'CLOUD_COST_STANDARD.md', dest: 'CLOUD_COST_STANDARD.md', mode: 0o644 },
     { src: 'DESIGN_REVIEW_MCP.md', dest: 'DESIGN_REVIEW_MCP.md', mode: 0o644 },
     { src: 'ERROR_MONITORING_GUIDE.md', dest: 'ERROR_MONITORING_GUIDE.md', mode: 0o644 },
+    { src: 'FEATURE_MAP_5PILLARS_GUIDE.md', dest: 'FEATURE_MAP_5PILLARS_GUIDE.md', mode: 0o644 },
+    { src: 'MUTATION_TESTING_GUIDE.md', dest: 'MUTATION_TESTING_GUIDE.md', mode: 0o644 },
     { src: 'scripts/design-review.mjs', dest: 'scripts/design-review.mjs', mode: 0o755 },
     { src: 'scripts/design-review-mcp.mjs', dest: 'scripts/design-review-mcp.mjs', mode: 0o755 },
+    { src: 'scripts/feature-sync-client.mjs', dest: 'scripts/feature-sync-client.mjs', mode: 0o644 },
+    { src: 'scripts/feature-manifest.mjs', dest: 'scripts/feature-manifest.mjs', mode: 0o755 },
+    { src: 'scripts/report-test-results.mjs', dest: 'scripts/report-test-results.mjs', mode: 0o755 },
+    { src: 'scripts/baynex-ui-sync.mjs', dest: 'scripts/baynex-ui-sync.mjs', mode: 0o755 },
+    { src: 'scripts/baynex-e2e-sync.mjs', dest: 'scripts/baynex-e2e-sync.mjs', mode: 0o755 },
+    { src: 'scripts/baynex-explainer-sync.mjs', dest: 'scripts/baynex-explainer-sync.mjs', mode: 0o755 },
     { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
     { src: 'scripts/ops-check.mjs', dest: 'scripts/ops-check.mjs', mode: 0o755 },
     { src: 'scripts/cf-issue-triage.mjs', dest: 'scripts/cf-issue-triage.mjs', mode: 0o755 },
     { src: 'scripts/safe-outputs-validator.mjs', dest: 'scripts/safe-outputs-validator.mjs', mode: 0o755 },
     { src: 'scripts/stash-run.mjs', dest: 'scripts/stash-run.mjs', mode: 0o755 },
     { src: 'scripts/mac-resource-guard.mjs', dest: 'scripts/mac-resource-guard.mjs', mode: 0o755 },
+    { src: 'scripts/mutation-loop.mjs', dest: 'scripts/mutation-loop.mjs', mode: 0o755 },
     { src: 'templates/mcp-design-review.json', dest: 'templates/mcp-design-review.json', mode: 0o644 },
+    { src: 'templates/caller-feature-5pillars-sync.yml', dest: 'templates/caller-feature-5pillars-sync.yml', mode: 0o644 },
     { src: 'hooks/pre-commit', dest: 'hooks/pre-commit', mode: 0o755 },
   ];
+  const errorMonitorTemplateRoot = join(sourceRoot, 'templates/error-monitor');
+  if (await exists(errorMonitorTemplateRoot)) {
+    const errorMonitorFiles = await listFilesRecursive(errorMonitorTemplateRoot);
+    for (const rel of errorMonitorFiles) {
+      entries.push({ src: `templates/error-monitor/${rel}`, dest: `templates/error-monitor/${rel}`, mode: 0o644 });
+    }
+  }
+  const uiCaptureTemplateRoot = join(sourceRoot, 'templates/ui-capture');
+  if (await exists(uiCaptureTemplateRoot)) {
+    const uiCaptureFiles = await listFilesRecursive(uiCaptureTemplateRoot);
+    for (const rel of uiCaptureFiles) {
+      entries.push({
+        src: `templates/ui-capture/${rel}`,
+        dest: `templates/ui-capture/${rel}`,
+        mode: 0o644,
+      });
+    }
+  }
   const opsTemplateRoot = join(sourceRoot, 'templates/ops');
   if (await exists(opsTemplateRoot)) {
     const opsTemplateFiles = await listFilesRecursive(opsTemplateRoot);
@@ -212,17 +242,6 @@ async function collectSourceHarnessFiles(sourceRoot) {
       entries.push({
         src: `templates/ops/${rel}`,
         dest: `templates/ops/${rel}`,
-        mode: 0o644,
-      });
-    }
-  }
-  const errorMonitorTemplateRoot = join(sourceRoot, 'templates/error-monitor');
-  if (await exists(errorMonitorTemplateRoot)) {
-    const errorMonitorFiles = await listFilesRecursive(errorMonitorTemplateRoot);
-    for (const rel of errorMonitorFiles) {
-      entries.push({
-        src: `templates/error-monitor/${rel}`,
-        dest: `templates/error-monitor/${rel}`,
         mode: 0o644,
       });
     }
@@ -665,6 +684,8 @@ async function main(argv) {
       '  baynex-harness quality-gate --target <dir> [--staged] [--base <git-ref>] [--json]',
       '  baynex-harness ops-init --target <dir> [--stack cloudflare-d1|firebase-firestore|sql-backend] [--service <name>] [--force]',
       '  baynex-harness ops-check --target <dir> [--staged] [--base <git-ref>] [--json]',
+      '  baynex-harness feature-init --target <dir> [--project-id <id>] [--repository-id <id>] [--surfaces app,api] [--force]',
+      '  baynex-harness feature-validate --target <dir> [--manifest .baynex/spec-manifest.json]',
       '  baynex-harness stash-stats --target <dir> [--since <days|ISO>] [--json]',
       '  baynex-harness stash-prune --target <dir> [--ttl-days <n>] [--max-total-mb <n>] [--dry-run] [--json]',
       '  baynex-harness install-hooks --target <dir> [--force]',
@@ -743,6 +764,30 @@ async function main(argv) {
     });
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === 'feature-init') {
+    const surfaces = opts.surfaces
+      ? String(opts.surfaces).split(',').map((s) => s.trim()).filter(Boolean)
+      : ['app', 'api'];
+    const result = await initFeatureManifest({
+      target,
+      manifestPath: opts.manifest || '.baynex/spec-manifest.json',
+      projectId: opts['project-id'] || 'project-id',
+      repositoryId: opts['repository-id'] || '',
+      surfaces,
+      force: Boolean(opts.force),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (command === 'feature-validate') {
+    const { absPath, validation } = await loadAndValidateManifest(
+      opts.manifest || '.baynex/spec-manifest.json',
+      target,
+    );
+    console.log(JSON.stringify({ ...validation, path: absPath }, null, 2));
+    if (!validation.ok) process.exitCode = 1;
     return;
   }
   if (command === 'stash-stats') {

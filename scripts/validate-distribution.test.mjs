@@ -48,6 +48,10 @@ async function copyHarnessFixture(baseDir) {
     join(repoRoot, '.github/workflows/decisions-pr-review.yml'),
     join(baseDir, '.github/workflows/decisions-pr-review.yml'),
   );
+  await cp(
+    join(repoRoot, '.github/workflows/feature-5pillars-sync.yml'),
+    join(baseDir, '.github/workflows/feature-5pillars-sync.yml'),
+  );
   await cp(join(repoRoot, 'harness-export-manifest.json'), join(baseDir, 'harness-export-manifest.json'));
   return pathToFileURL(`${baseDir}/`);
 }

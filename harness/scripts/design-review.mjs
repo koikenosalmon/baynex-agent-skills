@@ -53,7 +53,7 @@ const REVIEW_ID_SCHEMA = Object.freeze({
 export const DESIGN_REVIEW_STDIO_MCP_TOOLS = Object.freeze([
   {
     name: 'review_design',
-    description: 'Run an independent multimodal judgment-AI design review outside CI for any project before showing mockups, wireframes, screenshots, or UI code to the owner. Accepts local image file paths via imagePaths (or imageFiles with metadata) and Base64-encodes them locally before calling Baynex MCP.',
+    description: 'Run an independent pure Gemini Decisions API (gemini-decision-1, zero generative model calls) multimodal design review outside CI for any project before showing mockups, wireframes, screenshots, or UI code to the owner. Accepts local image file paths via imagePaths (or imageFiles with metadata), Base64-encodes them locally before calling Baynex MCP, and returns NO rule IDs, probabilities, target image attribution, cache/cost metrics, and remediation guidance for the calling agent to inspect, fix, and re-review.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -692,6 +692,14 @@ export function formatDesignReviewSummary(review) {
     `- readyForOwner: ${review.readyForOwner ? 'true' : 'false'}`,
     `- AI感リスク (aiSlopRisk): ${review.aiSlopRisk?.level || 'unknown'} (score=${review.aiSlopRisk?.score ?? '?'}/100)`,
   ];
+  if (typeof review.cacheHit === 'boolean' || review.usage) {
+    const usageParts = [];
+    if (typeof review.cacheHit === 'boolean') usageParts.push(`cacheHit=${review.cacheHit}`);
+    if (review.usage?.evaluatedRuleCount !== undefined) usageParts.push(`rules=${review.usage.evaluatedRuleCount}`);
+    if (review.usage?.inputTokens !== undefined) usageParts.push(`inputTokens=${review.usage.inputTokens}`);
+    if (review.usage?.estimatedCostUsd !== undefined) usageParts.push(`costUsd=$${review.usage.estimatedCostUsd}`);
+    if (usageParts.length) lines.push(`- 計測: ${usageParts.join(' | ')}`);
+  }
   if (review.aiSlopRisk?.detectedRuleIds?.length) {
     lines.push(`  - 検出ルール: ${review.aiSlopRisk.detectedRuleIds.join(', ')}`);
   }
@@ -699,13 +707,23 @@ export function formatDesignReviewSummary(review) {
     lines.push(`  - AI感シグナル: ${review.aiSlopRisk.signals.join(' / ')}`);
   }
   lines.push('', '## 総評', review.summary || '(なし)');
+  if (review.nextAction) {
+    lines.push('', '## 次のアクション', review.nextAction);
+  }
+  if (review.remediationGuidance && review.remediationGuidance !== review.nextAction) {
+    lines.push('', '## 呼び出し側エージェント向け調査・修正指針', review.remediationGuidance);
+  }
 
   lines.push('', `## Blocking Issues (${review.blockingIssues?.length || 0}件・提示前に修正必須)`);
   if (!review.blockingIssues?.length) {
     lines.push('- なし');
   } else {
     review.blockingIssues.forEach((issue, idx) => {
-      lines.push(`${idx + 1}. [${issue.severity.toUpperCase()} / ${issue.ruleId}] ${issue.title} (${issue.location})`);
+      const scoreMeta = typeof issue.violationProbability === 'number'
+        ? ` | violation=${Math.round(issue.violationProbability * 100)}% conf=${Math.round((issue.confidence ?? 0) * 100)}%`
+        : '';
+      lines.push(`${idx + 1}. [${issue.severity.toUpperCase()} / ${issue.ruleId}] ${issue.title} (${issue.location}${scoreMeta})`);
+      if (issue.criterion) lines.push(`   - 判定基準: ${issue.criterion}`);
       lines.push(`   - 理由: ${issue.reason}`);
       lines.push(`   - 修正案: ${issue.fix}`);
     });

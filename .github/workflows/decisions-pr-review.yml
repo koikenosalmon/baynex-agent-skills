@@ -5,8 +5,7 @@ on:
     inputs:
       kit-repository:
         description: Public repository providing harness/scripts/select-pr-review.mjs and review-lint
-        required: false
-        default: koikenosalmon/baynex-agent-skills
+        required: true
         type: string
       kit-ref:
         description: Immutable tag, branch, or commit SHA of the kit repository
@@ -21,7 +20,7 @@ on:
       pr-number:
         description: Optional same-repository PR number to review or retry
         required: false
-        default: ''
+        default: koikenosalmon/baynex-agent-skills
         type: string
       diagnose-evidence:
         description: Inspect missing evidence for one PR without publishing a commit status

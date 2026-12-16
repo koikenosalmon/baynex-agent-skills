@@ -1,0 +1,232 @@
+name: Feature 5-Pillars Sync
+
+on:
+  workflow_call:
+    inputs:
+      project-id:
+        description: Baynex project ID (defaults to manifest.projectId when empty)
+        required: false
+        type: string
+        default: ""
+      manifest-path:
+        description: Path to .baynex/spec-manifest.json
+        required: false
+        type: string
+        default: ".baynex/spec-manifest.json"
+      api-origin:
+        description: Baynex API origin for GitHub OIDC endpoints
+        required: false
+        type: string
+        default: "https://api.baynex.jp"
+      kit-repository:
+        description: Public harness kit repository hosting scripts
+        required: false
+        type: string
+        default: "koikenosalmon/baynex-agent-skills"
+      kit-ref:
+        description: Git ref of the kit repository
+        required: false
+        type: string
+        default: "main"
+      run-manifest:
+        description: Validate and sync .baynex/spec-manifest.json v2
+        required: false
+        type: boolean
+        default: true
+      test-command:
+        description: Optional shell command producing test output at test-report-path
+        required: false
+        type: string
+        default: ""
+      test-report-path:
+        description: Path to test report file (Flutter --machine, Vitest JSON, JUnit XML, or Node TAP)
+        required: false
+        type: string
+        default: ""
+      test-format:
+        description: Test report format (auto|flutter|vitest|junit|node)
+        required: false
+        type: string
+        default: "auto"
+      test-surface:
+        description: App surface label for ingested test suites
+        required: false
+        type: string
+        default: "default"
+      test-sync-mode:
+        description: Test assurance sync mode (delta|full_sync)
+        required: false
+        type: string
+        default: "delta"
+      ui-capture-command:
+        description: Optional headless command (Flutter test / Playwright) outputting PNGs to ui-capture-dir
+        required: false
+        type: string
+        default: ""
+      ui-capture-dir:
+        description: Directory containing captured PNGs and .meta.json sidecars
+        required: false
+        type: string
+        default: ".harness-stash/ui-captures"
+      ui-surface:
+        description: Default surface label for captured UI screens
+        required: false
+        type: string
+        default: "default"
+      run-explainers:
+        description: Check structural IR digests and render/publish changed major 9:16 explainers on Linux
+        required: false
+        type: boolean
+        default: false
+      explainer-major:
+        description: Optional single majorKey override for manual instant explainer regeneration
+        required: false
+        type: string
+        default: ""
+      explainer-max-per-run:
+        description: Cost/churn cap on major explainers rendered per workflow run
+        required: false
+        type: number
+        default: 3
+      explainer-tts:
+        description: Pluggable TTS provider (edge-tts|gemini-tts|local-oss|silent)
+        required: false
+        type: string
+        default: "edge-tts"
+      node-version:
+        description: Node.js version
+        required: false
+        type: string
+        default: "22"
+    secrets:
+      GEMINI_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  sync-5pillars:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout consumer repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Resolve harness scripts (local or kit checkout)
+        id: harness
+        shell: bash
+        run: |
+          if [ -f ".baynex/harness/scripts/feature-manifest.mjs" ]; then
+            echo "scripts_dir=.baynex/harness/scripts" >> "$GITHUB_OUTPUT"
+            echo "need_kit=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "scripts_dir=.harness-stash/kit/harness/scripts" >> "$GITHUB_OUTPUT"
+            echo "need_kit=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout harness kit when not vendored locally
+        if: steps.harness.outputs.need_kit == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.kit-repository }}
+          ref: ${{ inputs.kit-ref }}
+          path: .harness-stash/kit
+
+      - name: 1. Validate & sync Feature Manifest v2
+        if: inputs.run-manifest
+        shell: bash
+        env:
+          BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
+          BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
+        run: |
+          SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
+          if [ ! -f "${{ inputs.manifest-path }}" ]; then
+            echo "Manifest not found at ${{ inputs.manifest-path }}; skipping sync."
+            exit 0
+          fi
+          node "$SCRIPTS/feature-manifest.mjs" validate --manifest "${{ inputs.manifest-path }}"
+          node "$SCRIPTS/feature-manifest.mjs" sync \
+            --manifest "${{ inputs.manifest-path }}" \
+            --mode oidc \
+            --api-origin "${{ inputs.api-origin }}"
+
+      - name: 2. Run headless UI state capture & SHA-256 Preflight sync
+        if: inputs.ui-capture-command != ''
+        shell: bash
+        env:
+          BAYNEX_CAPTURE_UI: "true"
+          BAYNEX_CAPTURE_UI_DIR: ${{ inputs.ui-capture-dir }}
+          BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
+          BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
+        run: |
+          SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
+          bash -eo pipefail -c '${{ inputs.ui-capture-command }}'
+          node "$SCRIPTS/baynex-ui-sync.mjs" \
+            --dir "${{ inputs.ui-capture-dir }}" \
+            --manifest "${{ inputs.manifest-path }}" \
+            --surface "${{ inputs.ui-surface }}" \
+            --mode oidc \
+            --api-origin "${{ inputs.api-origin }}"
+
+      - name: 3. Run tests & ingest differential Test Assurance shards
+        if: inputs.test-report-path != ''
+        shell: bash
+        env:
+          BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
+          BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
+        run: |
+          SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
+          if [ -n "${{ inputs.test-command }}" ]; then
+            bash -eo pipefail -c '${{ inputs.test-command }}' || true
+          fi
+          if [ -f "${{ inputs.test-report-path }}" ]; then
+            node "$SCRIPTS/report-test-results.mjs" \
+              --input "${{ inputs.test-report-path }}" \
+              --format "${{ inputs.test-format }}" \
+              --manifest "${{ inputs.manifest-path }}" \
+              --surface "${{ inputs.test-surface }}" \
+              --sync-mode "${{ inputs.test-sync-mode }}" \
+              --mode oidc \
+              --api-origin "${{ inputs.api-origin }}"
+          fi
+
+      - name: 4. Install Linux rendering tools for 9:16 Major Explainers
+        if: inputs.run-explainers
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
+          if [ "${{ inputs.explainer-tts }}" = "edge-tts" ]; then
+            python3 -m pip install --quiet edge-tts
+          fi
+          npx --yes playwright install chromium
+
+      - name: 5. Plan, render & publish changed Major 9:16 Explainers
+        if: inputs.run-explainers
+        shell: bash
+        env:
+          BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
+          BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
+          ARGS=(
+            render
+            --manifest "${{ inputs.manifest-path }}"
+            --tts "${{ inputs.explainer-tts }}"
+            --max-per-run "${{ inputs.explainer-max-per-run }}"
+            --publish
+            --mode oidc
+            --api-origin "${{ inputs.api-origin }}"
+          )
+          if [ -n "${{ inputs.explainer-major }}" ]; then
+            ARGS+=(--major "${{ inputs.explainer-major }}" --force)
+          fi
+          node "$SCRIPTS/baynex-explainer-sync.mjs" "${ARGS[@]}"

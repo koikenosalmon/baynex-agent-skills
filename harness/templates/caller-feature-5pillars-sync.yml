@@ -1,0 +1,32 @@
+name: Baynex Feature Map 5-Pillars Sync
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run-explainers:
+        description: Render and publish changed Major 9:16 explainer videos
+        type: boolean
+        default: false
+      explainer-major:
+        description: Optional single majorKey to force-regenerate immediately
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  feature-5pillars:
+    uses: koikenosalmon/baynex-agent-skills/.github/workflows/feature-5pillars-sync.yml@main
+    with:
+      kit-repository: koikenosalmon/baynex-agent-skills
+      kit-ref: main
+      manifest-path: ".baynex/spec-manifest.json"
+      run-manifest: true
+      test-sync-mode: "full_sync"
+      run-explainers: ${{ inputs.run-explainers || false }}
+      explainer-major: ${{ inputs.explainer-major || '' }}
+    secrets: inherit
