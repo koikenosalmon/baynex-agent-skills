@@ -91,10 +91,18 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
   }
 
   for (const pr of candidates()) {
+    const isCanaryPr = Boolean(
+      pr.head?.ref?.startsWith('canary/') ||
+      (Array.isArray(pr.labels) && pr.labels.some((label) => label?.name === 'canary-probe')),
+    );
+    // Scheduled polling must never consume budget on canary probe PRs; explicit
+    // workflow_dispatch with PR_NUMBER may review a Draft canary probe PR.
+    if (!requested && isCanaryPr) continue;
+    const draftAllowed = Boolean(requested && isCanaryPr);
     if (
       !Number.isSafeInteger(pr.number) ||
       pr.number < 1 ||
-      pr.draft ||
+      (pr.draft && !draftAllowed) ||
       pr.base?.ref !== baseBranch ||
       pr.head?.repo?.full_name !== repo ||
       (pr.state !== 'open' && !pr.merged_at) ||

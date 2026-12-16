@@ -67,7 +67,7 @@ Future<void> captureBaynexUiState(
   final targetDir = outDir ?? _kCaptureOutDir;
   final safeScreen = screenKey.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
   final safeState = stateKey.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-  final stem = safeState == 'normal' ? safeScreen : '${safeScreen}--$safeState';
+  final stem = safeState == 'normal' ? safeScreen : '$safeScreen--$safeState';
 
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: pixelRatio);

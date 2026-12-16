@@ -1,7 +1,7 @@
 import { layerRubric } from './review-layers.mjs';
 import { matches } from './safety.mjs';
 
-export const RUBRIC_VERSION = '2.3.0';
+export const RUBRIC_VERSION = '2.4.0';
 export const RULES = Object.freeze({
   naming: {
     compliant: 'The name conveys the inputs, result and externally observable effects; transparent caching may preserve read semantics.',
@@ -72,6 +72,13 @@ export const RULES = Object.freeze({
     title: '失敗・整合性・再試行・後片付けが明示されている',
     criteria: 'Follow concrete failure paths visible in the code: swallowed errors that become success, failed writes followed by cursor advancement, partial updates violating invariants, non-idempotent retries after an unknown outcome, lost cancellation, and leaked resources when an awaited operation fails. Distinguish intentional best-effort behavior documented in policy from accidental error suppression. Require evidence for retry safety and transaction boundaries. Returning a typed failure, deliberately propagating an exception, or closing resources in finally is acceptable; do not require try/catch everywhere or assume unseen remote behavior.',
     direction: '失敗を成功へ変換せず、整合性・不確定結果・再試行条件・後片付けを明示する。'
+  },
+  security: {
+    compliant: 'Authentication, authorization, tenant isolation, parameterized queries, signature checks, safe output/CORS/fetch boundaries, and secret redaction are preserved on the changed path.',
+    violation: 'The change introduces or widens a concrete security defect: bypassed auth/authz or tenant isolation, hardcoded or logged secrets/tokens, SQL injection via string concatenation/interpolation, skipped webhook/HMAC signature verification, or unsafe XSS/SSRF/wildcard-credentials CORS.',
+    title: '認証・認可・テナント分離・入力検証・機密保護が保たれている',
+    criteria: 'Inspect concrete security boundaries visible in the diff: (1) authentication, authorization, role, or tenant/project ownership checks removed, bypassed, or unconditionally allowed; (2) raw secrets, API keys, passwords, tokens, session cookies, or Authorization headers hardcoded as literals/fallbacks or emitted to logs or API responses; (3) SQL injection from string interpolation or concatenation into SQL statements instead of parameterized bindings; (4) webhook or cryptographic HMAC signature verification skipped, made optional, or unconditionally returning true; (5) XSS from unsanitized HTML injection (innerHTML/dangerouslySetInnerHTML), SSRF from unvalidated user-controlled fetch URLs, or dangerous CORS (wildcard origin paired with credentials or unvalidated reflected origin with credentials). Flag concrete observable defects in the patch; do not invent hypothetical attacks without visible vulnerable code.',
+    direction: '認証・認可・テナント境界・署名検証・パラメータ化クエリ・機密マスキングと安全な出力/CORS/通信境界を復元する。'
   }
 });
 

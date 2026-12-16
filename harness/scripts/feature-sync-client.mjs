@@ -175,15 +175,18 @@ export async function resolveAuthContext({
   const merged = { ...fileEnv, ...env };
   const resolvedOrigin = (apiOrigin || merged.BAYNEX_API_ORIGIN || DEFAULT_API_ORIGIN).replace(/\/+$/, '');
   const resolvedMcpUrl = (mcpUrl || merged.BAYNEX_MCP_URL || '').replace(/\/+$/, '');
+  const workExecToken = merged.BAYNEX_WORK_EXEC_TOKEN || merged.BAYNEX_MCP_WRITE_TOKEN || '';
+  const cfClientId = merged.CLOUDFLARE_ACCESS_CLIENT_ID || merged.BAYNEX_MCP_WRITE_ACCESS_CLIENT_ID || '';
+  const cfClientSecret = merged.CLOUDFLARE_ACCESS_CLIENT_SECRET || merged.BAYNEX_MCP_WRITE_ACCESS_CLIENT_SECRET || '';
 
   const hasOidcEnv = Boolean(merged.BAYNEX_OIDC_TOKEN || (merged.ACTIONS_ID_TOKEN_REQUEST_URL && merged.ACTIONS_ID_TOKEN_REQUEST_TOKEN));
-  const hasMcpEnv = Boolean(merged.BAYNEX_WORK_EXEC_TOKEN);
+  const hasMcpEnv = Boolean(workExecToken);
 
   let effectiveMode = mode;
   if (effectiveMode === 'auto') {
     if (hasOidcEnv) effectiveMode = 'oidc';
     else if (hasMcpEnv) effectiveMode = 'mcp';
-    else throw new Error('auth_not_configured: provide GitHub OIDC (ACTIONS_ID_TOKEN_REQUEST_URL / BAYNEX_OIDC_TOKEN) or BAYNEX_WORK_EXEC_TOKEN');
+    else throw new Error('auth_not_configured: provide GitHub OIDC (ACTIONS_ID_TOKEN_REQUEST_URL / BAYNEX_OIDC_TOKEN) or BAYNEX_WORK_EXEC_TOKEN / BAYNEX_MCP_WRITE_TOKEN');
   }
 
   if (effectiveMode === 'oidc') {
@@ -208,14 +211,14 @@ export async function resolveAuthContext({
       apiOrigin: resolvedOrigin,
       token: merged.BAYNEX_OIDC_TOKEN || '',
       getTokenForEndpoint,
-      cfClientId: merged.CLOUDFLARE_ACCESS_CLIENT_ID || '',
-      cfClientSecret: merged.CLOUDFLARE_ACCESS_CLIENT_SECRET || '',
+      cfClientId,
+      cfClientSecret,
     };
   }
 
   if (effectiveMode === 'mcp') {
-    if (!merged.BAYNEX_WORK_EXEC_TOKEN) {
-      throw new Error('work_exec_token_missing: set BAYNEX_WORK_EXEC_TOKEN');
+    if (!workExecToken) {
+      throw new Error('work_exec_token_missing: set BAYNEX_WORK_EXEC_TOKEN or BAYNEX_MCP_WRITE_TOKEN');
     }
     if (!resolvedMcpUrl) {
       throw new Error('mcp_url_missing: set --mcp-url or BAYNEX_MCP_URL');
@@ -224,9 +227,9 @@ export async function resolveAuthContext({
       mode: 'mcp',
       apiOrigin: resolvedOrigin,
       mcpUrl: resolvedMcpUrl,
-      token: merged.BAYNEX_WORK_EXEC_TOKEN,
-      cfClientId: merged.CLOUDFLARE_ACCESS_CLIENT_ID || '',
-      cfClientSecret: merged.CLOUDFLARE_ACCESS_CLIENT_SECRET || '',
+      token: workExecToken,
+      cfClientId,
+      cfClientSecret,
     };
   }
 

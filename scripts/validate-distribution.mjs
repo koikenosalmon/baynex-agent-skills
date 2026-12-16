@@ -210,8 +210,8 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
   );
   const reviewRulesText = await readFile(join(baseDir, 'review-lint/lib/rules.mjs'), 'utf8');
   assert(
-    /export const RUBRIC_VERSION = '2\.3\.0';/.test(reviewRulesText),
-    'review-lint/lib/rules.mjs: expected RUBRIC_VERSION 2.3.0',
+    /export const RUBRIC_VERSION = '2\.4\.0';/.test(reviewRulesText),
+    'review-lint/lib/rules.mjs: expected RUBRIC_VERSION 2.4.0',
   );
 
   const opsHealthWf = await readFile(join(baseDir, 'harness/templates/ops/ops-health-check.yml'), 'utf8');

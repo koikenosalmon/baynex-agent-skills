@@ -257,7 +257,7 @@ esac
 
 test('non-Baynex virtual repo UI/UX self-review kit: init -> sync -> check -> search.py -> reject --design-system -> quality-gate', async (t) => {
   const rulesSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/rules.mjs'), 'utf8');
-  assert.match(rulesSrc, /export const RUBRIC_VERSION = '2\.3\.0';/);
+  assert.match(rulesSrc, /export const RUBRIC_VERSION = '2\.4\.0';/);
   const layersSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/review-layers.mjs'), 'utf8');
   assert.match(layersSrc, /\['presentation',\s*\[[^\]]*'pages'[^\]]*\]/);
   assert.match(layersSrc, /loading, empty and recoverable error states/);

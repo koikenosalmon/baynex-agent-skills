@@ -113,8 +113,8 @@ test('common harness validator passes on valid layout and rejects drift, workflo
 
   const rulesPath = join(base, 'review-lint/lib/rules.mjs');
   const origRules = await readFile(rulesPath, 'utf8');
-  await writeFile(rulesPath, origRules.replace("RUBRIC_VERSION = '2.3.0'", "RUBRIC_VERSION = '2.2.0'"));
-  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.3\.0/);
+  await writeFile(rulesPath, origRules.replace("RUBRIC_VERSION = '2.4.0'", "RUBRIC_VERSION = '2.3.0'"));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.4\.0/);
   await writeFile(rulesPath, origRules);
 
   // 4b. Reject MCP design review regressions (non-executable CLI/MCP server or missing R-COP-09 / R-LAY-14 guidance).

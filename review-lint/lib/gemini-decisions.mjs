@@ -210,14 +210,40 @@ function decode(raw, plan, items) {
       const choice = chosen(answers[key], plan.body.questions[key].criteria);
       const anchor = chosen(answers[key + '_ref'], plan.body.questions[key + '_ref'].criteria);
       if (!choice || !anchor) return unknown(item, 'invalid_answer');
-      const confirmed =
-        Math.min(choice.confidence, anchor.confidence) >= (items[index].threshold ?? 0.95) &&
-        anchor.choice !== 'unknown';
+      const threshold = items[index].threshold ?? 0.95;
+      const criterion = items[index].criteria[i];
+      const isCodeReviewCriterion =
+        Object.hasOwn(criterion.choices, 'compliant') && Object.hasOwn(criterion.choices, 'violation');
+      let confirmed;
+      let effectiveConfidence;
+      let resolvedRef;
+      if (isCodeReviewCriterion && choice.choice === 'compliant') {
+        // A compliant patch satisfies the rule across the whole change and often has no
+        // single offending line to anchor; require full confidence on the classification itself.
+        confirmed = choice.confidence >= threshold;
+        effectiveConfidence = choice.confidence;
+        resolvedRef =
+          item.references[anchor.choice]?.ref ??
+          Object.values(item.references)[0]?.ref ??
+          null;
+      } else if (isCodeReviewCriterion && choice.choice === 'violation') {
+        // Multi-line violations can split anchor probability across two lines; require high
+        // confidence on the violation and a concrete non-unknown diff line anchor.
+        confirmed = choice.confidence >= threshold && anchor.choice !== 'unknown';
+        effectiveConfidence = choice.confidence;
+        resolvedRef = item.references[anchor.choice]?.ref ?? null;
+      } else {
+        confirmed =
+          Math.min(choice.confidence, anchor.confidence) >= threshold &&
+          anchor.choice !== 'unknown';
+        effectiveConfidence = Math.min(choice.confidence, anchor.confidence);
+        resolvedRef = item.references[anchor.choice]?.ref ?? null;
+      }
       findings.push({
-        criterion: items[index].criteria[i].name,
+        criterion: criterion.name,
         choice: confirmed ? choice.choice : 'unknown',
-        confidence: Math.min(choice.confidence, anchor.confidence),
-        reference: item.references[anchor.choice]?.ref ?? null
+        confidence: effectiveConfidence,
+        reference: resolvedRef
       });
     }
     if (findings.some((f) => ['unknown', 'insufficient_context'].includes(f.choice)))

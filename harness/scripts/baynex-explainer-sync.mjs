@@ -389,7 +389,7 @@ export async function planMajorExplainerSync({
       securityArchIrDigest: d.securityArchIrDigest,
       previousDigest: prevDigest || null,
       coveredFeatureKeys: d.childFeatures.map((f) => f.featureKey),
-      spec: action === 'generate' ? buildDeterministicExplainerSpec(d, { projectName: manifest.projectName || manifest.projectId || 'Project' }) : null,
+      spec: action === 'generate' ? buildDeterministicExplainerSpec(d, { projectName: manifest.projectName || manifest.projectTitle || manifest.projectId || 'Project' }) : null,
     });
   }
 
@@ -441,7 +441,7 @@ export async function publishMajorExplainer({
     designPoints: spec.designPoints || [],
     securityCheckpoints: spec.securityCheckpoints || [],
     ...(commitSha ? { sourceCommitSha: commitSha } : {}),
-    ...(thumbBytes ? { thumbnailByteSize: thumbBytes.byteLength } : {}),
+    hasThumbnail: Boolean(thumbBytes),
   };
 
   if (dryRun) return { ok: true, dryRun: true, preparePayload };
@@ -453,7 +453,7 @@ export async function publishMajorExplainer({
       fetchImpl,
     })
     : await callWorkExecMcp('manage_feature_explainers', {
-      action: 'prepare_upload',
+      action: 'prepare_explainer_video',
       ...preparePayload,
     }, auth, { fetchImpl });
 
@@ -467,7 +467,7 @@ export async function publishMajorExplainer({
   const completed = auth.mode === 'oidc'
     ? await postCiJson('/api/ci/v1/feature-explainers/complete', { projectId, videoId: prepared.videoId }, auth, { fetchImpl })
     : await callWorkExecMcp('manage_feature_explainers', {
-      action: 'complete_upload',
+      action: 'complete_explainer_video',
       projectId,
       videoId: prepared.videoId,
     }, auth, { fetchImpl });

@@ -372,7 +372,7 @@ export function buildIngestShards({
   mode = 'delta',
   executedAt = new Date().toISOString(),
   maxShardBytes = 400_000,
-  maxSuitesPerShard = 80,
+  maxSuitesPerShard = 25,
 } = {}) {
   const allSuiteKeys = suites.map((s) => s.suiteKey);
   const shards = [];
