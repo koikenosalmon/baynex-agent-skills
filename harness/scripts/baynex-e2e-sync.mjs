@@ -302,7 +302,7 @@ export async function uploadE2eVideo({
     durationSec: activeDuration,
     ...(resolvedSha ? { commitSha: resolvedSha } : {}),
     ...(releaseVersion ? { releaseVersion } : {}),
-    ...(thumbBytes ? { thumbnailByteSize: thumbBytes.byteLength } : {}),
+    hasThumbnail: Boolean(thumbBytes),
     featureLinks,
   };
 

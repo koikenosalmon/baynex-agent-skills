@@ -17,7 +17,7 @@
     "conventions": { "type": "array", "items": { "type": "string", "maxLength": 5000 }, "maxItems": 100 },
     "layers": { "type": "array", "maxItems": 30, "items": { "type": "object", "additionalProperties": false, "required": ["name", "files", "allowImports"], "properties": { "name": { "type": "string" }, "files": { "$ref": "#/definitions/globs" }, "allowImports": { "$ref": "#/definitions/globs" } } } },
     "exceptions": { "type": "array", "maxItems": 100, "items": { "type": "object", "additionalProperties": false, "required": ["files", "rules", "reason"], "properties": { "files": { "$ref": "#/definitions/globs" }, "rules": { "type": "array", "items": { "type": "string" } }, "reason": { "type": "string", "minLength": 1 } } } },
-    "rules": { "type": "array", "uniqueItems": true, "items": { "enum": ["naming", "comments-tests", "responsibility", "dependency-dip", "contract-lsp", "interface-isp", "extension-ocp", "domain-model", "comment-value", "error-handling"] } },
+    "rules": { "type": "array", "uniqueItems": true, "items": { "enum": ["naming", "comments-tests", "responsibility", "dependency-dip", "contract-lsp", "interface-isp", "extension-ocp", "domain-model", "comment-value", "error-handling", "security"] } },
     "confidenceThreshold": { "type": "number", "minimum": 0.5, "maximum": 1 },
     "limits": { "type": "object", "additionalProperties": false, "properties": {
       "maxFileBytes": { "type": "integer", "minimum": 100, "maximum": 5000000 },
