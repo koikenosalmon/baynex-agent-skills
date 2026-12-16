@@ -27,7 +27,7 @@ on:
         description: Git ref of the kit repository
         required: false
         type: string
-        default: "main"
+        default: "v1"
       run-manifest:
         description: Validate and sync .baynex/spec-manifest.json v2
         required: false
@@ -163,11 +163,12 @@ jobs:
         env:
           BAYNEX_CAPTURE_UI: "true"
           BAYNEX_CAPTURE_UI_DIR: ${{ inputs.ui-capture-dir }}
+          BAYNEX_UI_CAPTURE_COMMAND: ${{ inputs.ui-capture-command }}
           BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
           BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
         run: |
           SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
-          bash -eo pipefail -c '${{ inputs.ui-capture-command }}'
+          bash -eo pipefail -c "$BAYNEX_UI_CAPTURE_COMMAND"
           node "$SCRIPTS/baynex-ui-sync.mjs" \
             --dir "${{ inputs.ui-capture-dir }}" \
             --manifest "${{ inputs.manifest-path }}" \
@@ -179,12 +180,13 @@ jobs:
         if: inputs.test-report-path != ''
         shell: bash
         env:
+          BAYNEX_TEST_COMMAND: ${{ inputs.test-command }}
           BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
           BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
         run: |
           SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
-          if [ -n "${{ inputs.test-command }}" ]; then
-            bash -eo pipefail -c '${{ inputs.test-command }}' || true
+          if [ -n "$BAYNEX_TEST_COMMAND" ]; then
+            bash -eo pipefail -c "$BAYNEX_TEST_COMMAND" || true
           fi
           if [ -f "${{ inputs.test-report-path }}" ]; then
             node "$SCRIPTS/report-test-results.mjs" \

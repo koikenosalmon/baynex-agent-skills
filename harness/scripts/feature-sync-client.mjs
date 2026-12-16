@@ -190,21 +190,21 @@ export async function resolveAuthContext({
   }
 
   if (effectiveMode === 'oidc') {
-    const tokenCache = new Map();
     const getTokenForEndpoint = async (endpointPath = '') => {
       if (merged.BAYNEX_OIDC_TOKEN) return merged.BAYNEX_OIDC_TOKEN;
       const cleanEp = String(endpointPath || '').replace(/^\/(?:api\/)?ci\/v1\//, '').replace(/^\/+/, '');
       const audience = merged.BAYNEX_OIDC_AUDIENCE
         || (cleanEp ? `${resolvedOrigin}/ci/v1/${cleanEp}` : resolvedOrigin);
-      if (tokenCache.has(audience)) return tokenCache.get(audience);
-      const tok = await fetchGitHubOidcToken({
+      // Always mint a fresh single-use GitHub OIDC JWT per HTTP request because Baynex /api/ci/v1/*
+      // enforces single-use JTI replay protection (distribution_ci_jti). Caching tokens by audience
+      // causes 401 ci_denied (jti_reused) on multi-shard test-assurance/ingest, multi-screen
+      // ui-catalog/upload, multi-scenario e2e-videos, and multi-major feature-explainers calls.
+      return fetchGitHubOidcToken({
         requestUrl: merged.ACTIONS_ID_TOKEN_REQUEST_URL,
         requestToken: merged.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
         audience,
         fetchImpl,
       });
-      tokenCache.set(audience, tok);
-      return tok;
     };
     return {
       mode: 'oidc',
