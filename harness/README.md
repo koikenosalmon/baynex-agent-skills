@@ -34,6 +34,7 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/OPERATIONS_STANDARD.md` | 運用自動化 5 領域の標準契約（Migrate/Seed/Observe/Secure/Release） | 正本から上書き同期 |
 | `.baynex/harness/CLOUD_COST_STANDARD.md` | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | 正本から上書き同期 |
 | `.baynex/harness/DESIGN_REVIEW_MCP.md` | CI 不要の判断AIデザインレビュー（MCP / ローカル CLI）利用ガイド | 正本から上書き同期 |
+| `.baynex/harness/DECISIONS_PR_REVIEW_GUIDE.md` | Decisions PR 差分レビュー・BX-182 2段階自動起動・E2E セキュリティ通過関数束導入ガイド | 正本から上書き同期 |
 | `.baynex/harness/FEATURE_MAP_5PILLARS_GUIDE.md` | 機能マップ 5 観点自動統合基盤（Manifest v2・差分テスト・UI 撮影・M:N E2E・9:16 大機能解説）利用ガイド | 正本から上書き同期 |
 | `.baynex/harness/scripts/feature-manifest.mjs` | `.baynex/spec-manifest.json` Schema v2 検証・初期化・OIDC/MCP 同期 CLI | 正本から上書き同期 |
 | `.baynex/harness/scripts/report-test-results.mjs` | Flutter / Vitest / JUnit / Node テスト出力の差分シャード取込 CLI | 正本から上書き同期 |
@@ -55,6 +56,9 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/scripts/stash-run.mjs` | Strands Stash 型出力退避ラッパー CLI（長大出力を `.harness-stash/` へ分離・KPI 計測・TTL/容量清掃） | 正本から上書き同期 |
 | `.baynex/harness/scripts/mac-resource-guard.mjs` | Mac mini リソース保護 CLI（アイドル iOS Simulator 自動整理・同時ビルド/解析/動画レンダリング排他ロック・スワップ圧迫ガード） | 正本から上書き同期 |
 | `.baynex/harness/scripts/mutation-loop.mjs` | `@mizchi/mutator` + Vitest 5 用 Node.js 24+ 自動検出ラッパー CLI（`doctor` / `install` / `vitest` / `diff` / `agent`） | 正本から上書き同期 |
+| `.baynex/harness/scripts/dispatch-pr-decision-reviews.mjs` | BX-182 準拠 2 段階 `workflow_run` PR レビューディスパッチャ（`main` / `dev` 両対応・`GITHUB_TOKEN` 完結） | 正本から上書き同期 |
+| `.baynex/harness/scripts/format-pr-review-comment.mjs` | Layer 1 Decisions PR 差分レビュー結果の PR コメント整形 CLI | 正本から上書き同期 |
+| `.baynex/harness/scripts/pr-e2e-security-review.mjs` | Layer 2 E2E セキュリティ通過関数束（V8 カバレッジ＋AST）抽出・評価 CLI | 正本から上書き同期 |
 | `.baynex/harness/templates/ops/` | スタック別運用マニフェスト・構造化ロガー・ヘルスチェック WF・Safe Outputs 2 ジョブ分離 WF・Flutter/Android オフロード WF・ランブック・`.gitignore` ひな形 | 正本から上書き同期 |
 | `.baynex/harness/hooks/pre-commit` | 任意の軽量 Git hook | 正本から上書き同期 |
 | `.baynex/harness/manifest.json` | 同期メタデータ・SHA-256 ダイジェスト | 正本から更新 |
@@ -63,6 +67,7 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.claude/skills/baynex-dev/SKILL.md` | Claude Code 用薄アダプタ | 正本から上書き同期 |
 | `AGENTS.md` / `CLAUDE.md` | 薄いプロジェクト固有設定 + 管理ブロック | 管理ブロック内のみ更新（固有部は保持） |
 | `.github/workflows/decisions-pr-review.yml` | Decisions PR レビュー呼出 workflow（任意） | 未変更時または `--update-workflow` 時のみ更新 |
+| `.github/workflows/decisions-pr-signal.yml` / `decisions-pr-dispatch.yml` | BX-182 2 段階自動起動 workflow（`--with-auto-dispatch` 指定時） | 未変更時または `--update-workflow` 時のみ更新 |
 | `.review-lint.json` | 最小レビュー設定（未存在時のみ作成） | 既存ファイルを保持 |
 
 ### 2. 最新版への再同期（`sync`）
@@ -109,11 +114,13 @@ node /path/to/harness/scripts/baynex-harness.mjs install-hooks --target /path/to
 
 `.githooks/pre-commit` を配置し、`git config core.hooksPath .githooks` を設定します（既存のカスタム hook がある場合は `--force` なしでは上書きしません）。Node/TS・Flutter・Python など言語を問わず、ステージ済みの変更に対して最小ハード境界（JS/MJS 構文・NUL バイト・秘密情報パターン）だけを高速チェックします。
 
-## Decisions PR 差分レビュー（GitHub Actions Reusable Workflow）
+## Decisions PR 差分レビュー・自動起動・E2E セキュリティ（GitHub Actions Reusable Workflow）
 
-他プロジェクトから数行の YAML で Gemini Decisions API による PR 差分レビューを呼び出せます。
+他プロジェクトから数行の YAML で Gemini Decisions API による PR 差分レビュー（独立 `security` ルール・確定違反優先・大型 PR 予算最適化・PR コメント投稿）、BX-182 2 段階自動起動（`main` / `dev` 両対応・`GITHUB_TOKEN` 完結）、および Layer 2 E2E セキュリティ通過関数束レビューを導入できます（詳細: [DECISIONS_PR_REVIEW_GUIDE.md](DECISIONS_PR_REVIEW_GUIDE.md)）。
 
 - 同一オーナーのリポジトリ: [templates/caller-decisions-pr-review.yml](templates/caller-decisions-pr-review.yml)（`secrets: inherit` を使用）
 - 別オーナーのリポジトリ: [templates/caller-decisions-pr-review-cross-owner.yml](templates/caller-decisions-pr-review-cross-owner.yml)（`BAYNEX_GEMINI_API_KEY` を明示渡し）
+- 通常 PR 自動起動（2 段階 `workflow_run`）: [templates/caller-decisions-pr-signal.yml](templates/caller-decisions-pr-signal.yml) + [templates/caller-decisions-pr-dispatch.yml](templates/caller-decisions-pr-dispatch.yml)（`--with-auto-dispatch` で一括配置可能）
+- Layer 2 E2E セキュリティ通過関数束（任意）: [templates/caller-decisions-e2e-security-review.yml](templates/caller-decisions-e2e-security-review.yml)
 
-対象リポジトリの GitHub Actions Secrets に `BAYNEX_GEMINI_API_KEY` を登録すると、定期実行（および `workflow_dispatch` での手動実行）でオープン/直近マージ PR の差分を評価し、`Decisions code diff review` コミットステータスを報告します。
+対象リポジトリの GitHub Actions Secrets に `BAYNEX_GEMINI_API_KEY` を登録すると、通常 PR 作成・更新時の自動起動および定期/手動実行で PR 差分を評価し、PR コメントと `Decisions code diff review` コミットステータスを報告します。

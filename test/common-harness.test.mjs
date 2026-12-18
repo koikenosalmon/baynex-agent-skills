@@ -15,6 +15,14 @@ import {
 import { runQualityGate } from '../harness/scripts/quality-gate.mjs';
 import { selectPrForReview } from '../harness/scripts/select-pr-review.mjs';
 import {
+  isEligibleNormalPr,
+  planPortablePrDecisionDispatches,
+} from '../harness/scripts/dispatch-pr-decision-reviews.mjs';
+import {
+  CODE_DIFF_COMMENT_MARKER,
+  formatCodeDiffReviewComment,
+} from '../harness/scripts/format-pr-review-comment.mjs';
+import {
   createBaynexErrorMonitor,
   createNodeErrorMonitorMiddleware,
   withBaynexErrorMonitor,
@@ -563,4 +571,61 @@ test('server error-monitor SDK template redacts PII/secrets, enforces cooldown &
   assert.equal(sent.length, 6);
   assert.equal(sent[5].body.errorCode, 'DB_DOWN');
   assert.equal(sent[5].body.source, 'server_api');
+});
+
+test('v1.8.0 BX-182 auto-dispatch (main/dev), PR comment formatter, and E2E security review-lint modules work cleanly', async (t) => {
+  const headSha = 'c'.repeat(40);
+  const devPr = {
+    number: 101,
+    state: 'open',
+    draft: false,
+    base: { ref: 'dev' },
+    head: { ref: 'ai/fix', sha: headSha, repo: { full_name: 'example-org/app' } },
+    labels: [],
+  };
+  assert.deepEqual(
+    isEligibleNormalPr(devPr, { repo: 'example-org/app', baseBranch: 'dev', expectedHeadSha: headSha }),
+    { eligible: true, reason: 'ok' },
+  );
+  const plan = planPortablePrDecisionDispatches({
+    prNumber: 101,
+    changedFiles: ['server/src/auth.ts'],
+    enableE2eSecurity: false,
+  });
+  assert.deepEqual(plan.dispatches.map((d) => d.workflowFile), ['decisions-pr-review.yml']);
+
+  const comment = formatCodeDiffReviewComment(
+    {
+      provider: 'gemini-decisions',
+      status: 'findings',
+      files: 1,
+      requests: 1,
+      checked: [{ file: 'server/src/auth.ts', rule: 'security', reference: 'server/src/auth.ts:10', status: 'violation' }],
+      results: [{ file: 'server/src/auth.ts', rule: 'security', reference: 'server/src/auth.ts:10', status: 'violation' }],
+      uncertainty: [],
+    },
+    { state: 'failure', description: 'Gemini Decisions review: violations [security]' },
+  );
+  assert.ok(comment.includes(CODE_DIFF_COMMENT_MARKER));
+  assert.match(comment, /Decisions code diff review \(FAIL\)/);
+  assert.match(comment, /`security`/);
+
+  const base = await mkdtemp(join(tmpdir(), 'baynex-harness-v180-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const target = join(base, 'dev-app');
+  await mkdir(target, { recursive: true });
+  const initOut = execFileSync(
+    process.execPath,
+    [HARNESS_CLI, 'init', '--target', target, '--project-name', 'Dev App', '--base-branch', 'dev', '--with-auto-dispatch'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(JSON.parse(initOut).autoDispatchStatus, 'created');
+  const sig = await readFile(join(target, '.github/workflows/decisions-pr-signal.yml'), 'utf8');
+  const disp = await readFile(join(target, '.github/workflows/decisions-pr-dispatch.yml'), 'utf8');
+  const rev = await readFile(join(target, '.github/workflows/decisions-pr-review.yml'), 'utf8');
+  assert.match(sig, /branches:\s*\[dev\]/);
+  assert.match(disp, /repository:\s*koikenosalmon\/baynex-agent-skills/);
+  assert.match(disp, /REVIEW_BASE_BRANCH:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/);
+  assert.match(rev, /pull-requests:\s*write/);
+  assert.match(rev, /post-pr-comment:\s*true/);
 });

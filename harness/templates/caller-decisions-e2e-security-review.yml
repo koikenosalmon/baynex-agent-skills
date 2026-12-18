@@ -1,0 +1,267 @@
+name: Decisions E2E Security Trace Review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Same-repository PR number to run E2E Security Trace Review against
+        required: true
+        type: string
+      run_all:
+        description: Run all registered E2E security cases regardless of diff filter
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-security-pr-review-${{ github.event.inputs.pr_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  # Job 1 runs in an isolated VM with read-only permissions and ZERO secrets,
+  # because V8 coverage extraction imports and executes PR-head code in-process.
+  extract:
+    name: Extract E2E Security Trace Bundles (secret-free)
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      base: ${{ steps.pr.outputs.base }}
+      head: ${{ steps.pr.outputs.head }}
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: target-repo
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out review kit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: koikenosalmon/baynex-agent-skills
+          ref: main
+          path: review-kit
+          persist-credentials: false
+
+      - name: Resolve PR metadata and SHAs
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER_INPUT: ${{ github.event.inputs.pr_number }}
+        run: |
+          PR_NUM="$PR_NUMBER_INPUT"
+          PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUM")
+          HEAD_REPO=$(printf '%s' "$PR_JSON" | jq -r '.head.repo.full_name // ""')
+          BASE_SHA=$(printf '%s' "$PR_JSON" | jq -r '.base.sha // ""')
+          HEAD_SHA=$(printf '%s' "$PR_JSON" | jq -r '.head.sha // ""')
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ] || ! [[ "$PR_NUM" =~ ^[1-9][0-9]*$ ]] || ! [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || ! [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "Invalid same-repo PR metadata: number=$PR_NUM repo=$HEAD_REPO base=$BASE_SHA head=$HEAD_SHA" >&2
+            exit 2
+          fi
+          echo "number=$PR_NUM" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          CHANGED=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUM/files?per_page=100" --paginate --jq '.[].filename' | paste -sd ',' -)
+          echo "changed_files=$CHANGED" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Install trusted dependencies without lifecycle scripts
+        run: |
+          if [ -f target-repo/package-lock.json ]; then
+            npm ci --prefix target-repo --ignore-scripts --no-audit --no-fund
+          fi
+          npm ci --prefix "$GITHUB_WORKSPACE/review-kit/review-lint" --ignore-scripts --no-audit --no-fund
+
+      - name: Check out PR head into isolated workspace
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+        run: |
+          PR_DIR="$RUNNER_TEMP/pr-head"
+          rm -rf -- "$PR_DIR"
+          git init --quiet "$PR_DIR"
+          git -C "$PR_DIR" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C "$PR_DIR" fetch --quiet --no-tags --depth=1 origin "refs/pull/$PR_NUMBER/head"
+          test "$(git -C "$PR_DIR" rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          git -C "$PR_DIR" checkout --quiet --detach "$HEAD_SHA"
+          if [ -d "$GITHUB_WORKSPACE/target-repo/node_modules" ]; then
+            ln -s "$GITHUB_WORKSPACE/target-repo/node_modules" "$PR_DIR/node_modules"
+          fi
+
+      - name: Extract E2E V8 coverage and AST security trace bundles (secret-free)
+        env:
+          TARGET_REPO_ROOT: ${{ runner.temp }}/pr-head
+          BASE_SHA: ${{ steps.pr.outputs.base }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+          CHANGED_FILES: ${{ steps.pr.outputs.changed_files }}
+          E2E_BUNDLES_PATH: ${{ runner.temp }}/e2e-security-bundles/bundles.json
+          E2E_SECURITY_RUN_ALL: ${{ inputs.run_all == true && 'true' || 'false' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-security-bundles"
+          node "$GITHUB_WORKSPACE/review-kit/harness/scripts/pr-e2e-security-review.mjs" --extract-only
+
+      - name: Upload plain-JSON trace bundles for trusted evaluation VM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-security-bundles-${{ steps.pr.outputs.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/e2e-security-bundles/bundles.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Remove PR checkout
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/pr-head"
+
+  # Job 2 runs on a brand-new clean VM checking out ONLY trusted review-kit,
+  # consuming bundles.json strictly as untrusted JSON data with zero PR code execution.
+  e2e-security-review:
+    name: Decisions E2E Security Trace Review
+    needs: extract
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.extract.outputs.head != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Check out review kit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: koikenosalmon/baynex-agent-skills
+          ref: main
+          path: review-kit
+          persist-credentials: false
+
+      - name: Reserve commit status
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.extract.outputs.head }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent \
+            -f context='Decisions E2E Security Trace Review' \
+            -f state=pending \
+            -f description='Running Gemini Decisions E2E security review on extracted AST trace bundles' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Fail closed if secret-free extraction job failed
+        if: needs.extract.result != 'success'
+        run: |
+          echo "Secret-free E2E extraction job failed (${{ needs.extract.result }})" >&2
+          exit 2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Install isolated review-lint dependencies without lifecycle scripts
+        run: npm ci --prefix "$GITHUB_WORKSPACE/review-kit/review-lint" --ignore-scripts --no-audit --no-fund
+
+      - name: Download plain-JSON trace bundles artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: e2e-security-bundles-${{ needs.extract.outputs.number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/e2e-security-review
+
+      - name: Evaluate E2E security trace bundles with gemini-decision-2
+        id: evaluate
+        env:
+          PR_NUMBER: ${{ needs.extract.outputs.number }}
+          BASE_SHA: ${{ needs.extract.outputs.base }}
+          HEAD_SHA: ${{ needs.extract.outputs.head }}
+          GEMINI_API_KEY: ${{ secrets.BAYNEX_GEMINI_API_KEY }}
+          DECISIONS_STATE_DIR: ${{ runner.temp }}/gemini-e2e-security-state
+          E2E_BUNDLES_PATH: ${{ runner.temp }}/e2e-security-review/bundles.json
+          E2E_SECURITY_REPORT_PATH: ${{ runner.temp }}/e2e-security-review/report.json
+          E2E_SECURITY_COMMENT_PATH: ${{ runner.temp }}/e2e-security-review/comment.md
+        run: |
+          set +e
+          node "$GITHUB_WORKSPACE/review-kit/harness/scripts/pr-e2e-security-review.mjs" --evaluate-only
+          rc=$?
+          if [ -s "$E2E_SECURITY_REPORT_PATH" ]; then
+            rules=$(jq -r '(.detectedRuleIds // []) | join(",")' "$E2E_SECURITY_REPORT_PATH")
+            cases_count=$(jq -r '(.caseSummaries // []) | length' "$E2E_SECURITY_REPORT_PATH")
+          else
+            rules=''
+            cases_count=0
+          fi
+          case "$rc" in
+            0)
+              state=success
+              if [ "$cases_count" = "0" ]; then
+                desc='Decisions E2E Security Trace Review: no impacted E2E cases'
+              else
+                desc="Decisions E2E Security Trace Review: passed (${cases_count} cases, gemini-decision-2)"
+              fi
+              ;;
+            1)
+              state=failure
+              if [ -n "$rules" ]; then
+                desc="Decisions E2E Security Trace Review: violations [${rules}]"
+                if [ "${#desc}" -gt 135 ]; then
+                  desc="${desc:0:134}]"
+                fi
+              else
+                desc='Decisions E2E Security Trace Review: violations detected'
+              fi
+              ;;
+            *)
+              state=error
+              desc='Decisions E2E Security Trace Review: evaluation error'
+              ;;
+          esac
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "description=$desc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+      - name: Post E2E security review comment on PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.extract.outputs.number }}
+          COMMENT_PATH: ${{ runner.temp }}/e2e-security-review/comment.md
+        run: |
+          if [ -s "$COMMENT_PATH" ]; then
+            EXISTING_ID=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" --jq '[.[] | select(.body | contains("<!-- baynex-e2e-security-review -->")) | .id] | last // empty' 2>/dev/null || true)
+            if [ -n "$EXISTING_ID" ]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$EXISTING_ID" -F "body=@$COMMENT_PATH" --silent || true
+            else
+              gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$COMMENT_PATH" || true
+            fi
+          fi
+
+      - name: Publish commit status
+        if: always() && steps.reserve.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.extract.outputs.head }}
+          STATE: ${{ steps.evaluate.outputs.state || 'error' }}
+          DESCRIPTION: "${{ steps.evaluate.outputs.description || 'Decisions E2E Security Trace Review - error' }}"
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent \
+            -f context='Decisions E2E Security Trace Review' \
+            -f state="$STATE" \
+            -f description="$DESCRIPTION" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Remove local evaluation state
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/gemini-e2e-security-state"

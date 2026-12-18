@@ -66,7 +66,7 @@ export async function loadPrLive(env, repo) {
     scope,
     prNumber,
     stateDir,
-    timeoutMs: 180000,
+    timeoutMs: 300000,
     maxUsd: DEFAULT_GEMINI_MAX_USD,
     maxInputBytes: DEFAULT_GEMINI_MAX_INPUT_BYTES,
     verify: async (identity) => {

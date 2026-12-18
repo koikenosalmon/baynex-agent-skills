@@ -10,7 +10,9 @@ import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 import { computeStashStats, pruneStashDir } from './stash-run.mjs';
 import { initFeatureManifest, loadAndValidateManifest } from './feature-manifest.mjs';
 
-export const HARNESS_VERSION = '1.7.1';
+export const HARNESS_VERSION = '1.8.0';
+export const DEFAULT_KIT_REPO = 'koikenosalmon/baynex-agent-skills';
+export const DEFAULT_KIT_REF = 'main';
 export const MARKER_BEGIN = '<!-- baynex-harness:begin -->';
 export const MARKER_END = '<!-- baynex-harness:end -->';
 
@@ -172,7 +174,7 @@ async function renderCallerWorkflow({ sourceRoot, kitRepo, kitRef, baseBranch, c
   let content = await readFile(join(sourceRoot, 'templates', templateName), 'utf8');
   if (kitRepo) {
     content = content
-      .replaceAll('<kit-owner>/baynex-agent-skills', kitRepo)
+      .replaceAll('koikenosalmon/baynex-agent-skills', kitRepo)
       .replace(/(uses:\s*)[^\s/]+\/[^\s/]+(\/\.github\/workflows\/decisions-pr-review\.yml@)/g, `$1${kitRepo}$2`)
       .replace(/(kit-repository:\s*)[^\s]+/g, `$1${kitRepo}`);
   }
@@ -187,6 +189,23 @@ async function renderCallerWorkflow({ sourceRoot, kitRepo, kitRef, baseBranch, c
   return content;
 }
 
+async function renderAutoDispatchWorkflows({ sourceRoot, kitRepo, kitRef, baseBranch }) {
+  let signal = await readFile(join(sourceRoot, 'templates/caller-decisions-pr-signal.yml'), 'utf8');
+  if (baseBranch) {
+    signal = signal.replace(/(branches:\s*\[)[^\]]+(\])/g, `$1${baseBranch}$2`);
+  }
+  let dispatch = await readFile(join(sourceRoot, 'templates/caller-decisions-pr-dispatch.yml'), 'utf8');
+  if (kitRepo) {
+    dispatch = dispatch
+      .replaceAll('koikenosalmon/baynex-agent-skills', kitRepo)
+      .replace(/(repository:\s*)[^\s]+/g, `$1${kitRepo}`);
+  }
+  if (kitRef) {
+    dispatch = dispatch.replace(/(path:\s*review-kit)/, '$1').replace(/^(\s*ref:\s*)(?!\$\{\{)[^\s]+$/m, `$1${kitRef}`);
+  }
+  return { signal, dispatch };
+}
+
 async function collectSourceHarnessFiles(sourceRoot) {
   const entries = [
     { src: 'COMMON_HARNESS.md', dest: 'COMMON_HARNESS.md', mode: 0o644 },
@@ -195,11 +214,15 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'OPERATIONS_STANDARD.md', dest: 'OPERATIONS_STANDARD.md', mode: 0o644 },
     { src: 'CLOUD_COST_STANDARD.md', dest: 'CLOUD_COST_STANDARD.md', mode: 0o644 },
     { src: 'DESIGN_REVIEW_MCP.md', dest: 'DESIGN_REVIEW_MCP.md', mode: 0o644 },
+    { src: 'DECISIONS_PR_REVIEW_GUIDE.md', dest: 'DECISIONS_PR_REVIEW_GUIDE.md', mode: 0o644 },
     { src: 'ERROR_MONITORING_GUIDE.md', dest: 'ERROR_MONITORING_GUIDE.md', mode: 0o644 },
     { src: 'FEATURE_MAP_5PILLARS_GUIDE.md', dest: 'FEATURE_MAP_5PILLARS_GUIDE.md', mode: 0o644 },
     { src: 'MUTATION_TESTING_GUIDE.md', dest: 'MUTATION_TESTING_GUIDE.md', mode: 0o644 },
     { src: 'scripts/design-review.mjs', dest: 'scripts/design-review.mjs', mode: 0o755 },
     { src: 'scripts/design-review-mcp.mjs', dest: 'scripts/design-review-mcp.mjs', mode: 0o755 },
+    { src: 'scripts/dispatch-pr-decision-reviews.mjs', dest: 'scripts/dispatch-pr-decision-reviews.mjs', mode: 0o755 },
+    { src: 'scripts/format-pr-review-comment.mjs', dest: 'scripts/format-pr-review-comment.mjs', mode: 0o755 },
+    { src: 'scripts/pr-e2e-security-review.mjs', dest: 'scripts/pr-e2e-security-review.mjs', mode: 0o755 },
     { src: 'scripts/feature-sync-client.mjs', dest: 'scripts/feature-sync-client.mjs', mode: 0o644 },
     { src: 'scripts/feature-manifest.mjs', dest: 'scripts/feature-manifest.mjs', mode: 0o755 },
     { src: 'scripts/report-test-results.mjs', dest: 'scripts/report-test-results.mjs', mode: 0o755 },
@@ -215,6 +238,9 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'scripts/mutation-loop.mjs', dest: 'scripts/mutation-loop.mjs', mode: 0o755 },
     { src: 'templates/mcp-design-review.json', dest: 'templates/mcp-design-review.json', mode: 0o644 },
     { src: 'templates/caller-feature-5pillars-sync.yml', dest: 'templates/caller-feature-5pillars-sync.yml', mode: 0o644 },
+    { src: 'templates/caller-decisions-pr-signal.yml', dest: 'templates/caller-decisions-pr-signal.yml', mode: 0o644 },
+    { src: 'templates/caller-decisions-pr-dispatch.yml', dest: 'templates/caller-decisions-pr-dispatch.yml', mode: 0o644 },
+    { src: 'templates/caller-decisions-e2e-security-review.yml', dest: 'templates/caller-decisions-e2e-security-review.yml', mode: 0o644 },
     { src: 'hooks/pre-commit', dest: 'hooks/pre-commit', mode: 0o755 },
   ];
   const errorMonitorTemplateRoot = join(sourceRoot, 'templates/error-monitor');
@@ -380,6 +406,7 @@ export async function syncHarness({
   crossOwner,
   targets,
   withDecisionsReview,
+  withAutoDispatch,
   updateWorkflow = false,
   installHooksFlag = false,
   forceHooks = false,
@@ -398,13 +425,15 @@ export async function syncHarness({
     throw new Error('harness_not_initialized: run init first');
   }
 
-  const effectiveKitRepo = kitRepo ?? prevManifest?.kit?.repository ?? 'koikenosalmon/baynex-agent-skills';
-  const effectiveKitRef = kitRef ?? prevManifest?.kit?.ref ?? 'main';
+  const effectiveKitRepo = kitRepo ?? prevManifest?.kit?.repository ?? DEFAULT_KIT_REPO;
+  const effectiveKitRef = kitRef ?? prevManifest?.kit?.ref ?? DEFAULT_KIT_REF;
   const effectiveBaseBranch = baseBranch ?? prevManifest?.kit?.baseBranch ?? 'main';
   const effectiveCrossOwner = crossOwner ?? prevManifest?.kit?.crossOwner ?? false;
   const effectiveTargets = normalizeTargets(targets ?? prevManifest?.targets ?? 'both');
   const effectiveWithWorkflow =
     withDecisionsReview ?? (mode === 'init' ? true : Boolean(prevManifest?.workflow?.enabled));
+  const effectiveWithAutoDispatch =
+    withAutoDispatch ?? Boolean(prevManifest?.autoDispatch?.enabled);
 
   // Pre-validate existing AGENTS.md and CLAUDE.md markers before writing anything (fail-closed).
   const agentsPath = join(repoRoot, 'AGENTS.md');
@@ -487,6 +516,40 @@ export async function syncHarness({
     }
   }
 
+  let autoDispatchStatus = 'skipped';
+  let signalSha256 = prevManifest?.autoDispatch?.signalSha256 ?? null;
+  let dispatchSha256 = prevManifest?.autoDispatch?.dispatchSha256 ?? null;
+  if (effectiveWithAutoDispatch) {
+    const renderedAuto = await renderAutoDispatchWorkflows({
+      sourceRoot: resolvedSource,
+      kitRepo: effectiveKitRepo,
+      kitRef: effectiveKitRef,
+      baseBranch: effectiveBaseBranch,
+    });
+    const syncOneWorkflow = async (rel, contentStr, prevSha) => {
+      const wfPath = join(repoRoot, rel);
+      const renderedBytes = Buffer.from(contentStr, 'utf8');
+      const nextSha = sha256(renderedBytes);
+      const existingWf = await exists(wfPath);
+      if (!existingWf) {
+        await writeManagedFile(wfPath, renderedBytes, 0o644);
+        return { status: 'created', sha: nextSha };
+      }
+      const curSha = sha256(await readFile(wfPath));
+      if (curSha === nextSha) return { status: 'unchanged', sha: curSha };
+      if (updateWorkflow || (prevSha && curSha === prevSha)) {
+        await writeManagedFile(wfPath, renderedBytes, 0o644);
+        return { status: 'updated', sha: nextSha };
+      }
+      return { status: 'preserved_custom_workflow', sha: prevSha };
+    };
+    const sigRes = await syncOneWorkflow('.github/workflows/decisions-pr-signal.yml', renderedAuto.signal, signalSha256);
+    const dispRes = await syncOneWorkflow('.github/workflows/decisions-pr-dispatch.yml', renderedAuto.dispatch, dispatchSha256);
+    signalSha256 = sigRes.sha;
+    dispatchSha256 = dispRes.sha;
+    autoDispatchStatus = sigRes.status === dispRes.status ? sigRes.status : `${sigRes.status}/${dispRes.status}`;
+  }
+
   const manifest = {
     schemaVersion: 1,
     harnessVersion: HARNESS_VERSION,
@@ -503,6 +566,13 @@ export async function syncHarness({
       enabled: effectiveWithWorkflow,
       path: '.github/workflows/decisions-pr-review.yml',
       sha256: workflowSha256,
+    },
+    autoDispatch: {
+      enabled: effectiveWithAutoDispatch,
+      signalPath: '.github/workflows/decisions-pr-signal.yml',
+      signalSha256,
+      dispatchPath: '.github/workflows/decisions-pr-dispatch.yml',
+      dispatchSha256,
     },
     files: manifestFiles.sort((a, b) => a.path.localeCompare(b.path)),
   };
@@ -532,6 +602,7 @@ export async function syncHarness({
     managedFiles: manifest.files.length,
     targets: effectiveTargets,
     workflowStatus,
+    autoDispatchStatus,
     gitignoreStatus: gitignoreResult.status,
     ops: opsResult,
     hooks: hooksResult,
@@ -662,7 +733,7 @@ function parseCli(argv) {
     } else {
       key = token.slice(2);
       const flagKeys = new Set([
-        'cross-owner', 'with-decisions-review', 'no-decisions-review',
+        'cross-owner', 'with-decisions-review', 'no-decisions-review', 'with-auto-dispatch', 'no-auto-dispatch',
         'update-workflow', 'install-hooks', 'force', 'staged', 'json', 'skip-quality-gate', 'skip-ops-check', 'dry-run',
       ]);
       if (flagKeys.has(key)) value = true;
@@ -678,8 +749,8 @@ async function main(argv) {
   if (!argv.length || argv[0] === '--help' || argv[0] === '-h') {
     console.log([
       'Usage:',
-      '  baynex-harness init --target <dir> [--project-name <name>] [--project-id <id>] [--document-id <id>] [--repository-id <id>] [--baynex-url <url>] [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--no-decisions-review] [--targets both|codex|claude] [--stack cloudflare-d1|firebase-firestore|sql-backend] [--install-hooks]',
-      '  baynex-harness sync --target <dir> [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--update-workflow] [--targets both|codex|claude]',
+      '  baynex-harness init --target <dir> [--project-name <name>] [--project-id <id>] [--document-id <id>] [--repository-id <id>] [--baynex-url <url>] [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--no-decisions-review] [--with-auto-dispatch] [--targets both|codex|claude] [--stack cloudflare-d1|firebase-firestore|sql-backend] [--install-hooks]',
+      '  baynex-harness sync --target <dir> [--kit-repo <owner/repo>] [--kit-ref <ref>] [--base-branch <branch>] [--cross-owner] [--with-auto-dispatch] [--update-workflow] [--targets both|codex|claude]',
       '  baynex-harness check --target <dir> [--source <harness-dir>] [--skip-quality-gate] [--skip-ops-check]',
       '  baynex-harness quality-gate --target <dir> [--staged] [--base <git-ref>] [--json]',
       '  baynex-harness ops-init --target <dir> [--stack cloudflare-d1|firebase-firestore|sql-backend] [--service <name>] [--force]',
@@ -700,6 +771,11 @@ async function main(argv) {
       : opts['with-decisions-review']
         ? true
         : undefined;
+    const withAutoDispatch = opts['no-auto-dispatch']
+      ? false
+      : opts['with-auto-dispatch']
+        ? true
+        : undefined;
     const result = await syncHarness({
       mode: command,
       target,
@@ -715,6 +791,7 @@ async function main(argv) {
       crossOwner: opts['cross-owner'] ? true : undefined,
       targets: opts.targets,
       withDecisionsReview,
+      withAutoDispatch,
       updateWorkflow: Boolean(opts['update-workflow']),
       installHooksFlag: Boolean(opts['install-hooks']),
       forceHooks: Boolean(opts.force),

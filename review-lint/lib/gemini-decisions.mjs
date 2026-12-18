@@ -5,7 +5,7 @@ import { atomicJSON, bytes, canonical, hash, readJSON } from './util.mjs';
 
 export const decisionModel = 'gemini-decision-2';
 export const DEFAULT_GEMINI_MAX_INPUT_BYTES = 256_000;
-export const DEFAULT_GEMINI_MAX_USD = 0.25;
+export const DEFAULT_GEMINI_MAX_USD = 0.5;
 const unitPrice = 0.1 / 1_000_000;
 const validScope = ['project', 'purpose', 'grant', 'handling', 'rubric'];
 const unknown = (item, reason) => ({

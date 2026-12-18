@@ -1,0 +1,61 @@
+name: Decisions PR Review Dispatcher
+
+on:
+  workflow_run:
+    workflows: ['Decisions PR Review Signal']
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: decisions-pr-dispatch-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Dispatch Decision AI PR Reviews
+    # Runs strictly from the repository default branch (supports both main and dev)
+    # using GITHUB_TOKEN only (zero secrets / zero PAT, BX-182 contract).
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      !startsWith(github.event.workflow_run.head_branch, 'canary/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: target-repo
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out review kit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: koikenosalmon/baynex-agent-skills
+          ref: main
+          path: review-kit
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Plan and dispatch Decision AI PR reviews
+        working-directory: target-repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_PR_NUMBERS: ${{ join(github.event.workflow_run.pull_requests.*.number, ',') }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node "$GITHUB_WORKSPACE/review-kit/harness/scripts/dispatch-pr-decision-reviews.mjs"

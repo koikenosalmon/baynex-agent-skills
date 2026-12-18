@@ -5,7 +5,8 @@ on:
     inputs:
       kit-repository:
         description: Public repository providing harness/scripts/select-pr-review.mjs and review-lint
-        required: true
+        required: false
+        default: koikenosalmon/baynex-agent-skills
         type: string
       kit-ref:
         description: Immutable tag, branch, or commit SHA of the kit repository
@@ -20,10 +21,15 @@ on:
       pr-number:
         description: Optional same-repository PR number to review or retry
         required: false
-        default: koikenosalmon/baynex-agent-skills
+        default: ''
         type: string
       diagnose-evidence:
         description: Inspect missing evidence for one PR without publishing a commit status
+        required: false
+        default: false
+        type: boolean
+      post-pr-comment:
+        description: Post or update a structured PR review comment (requires caller pull-requests write permission)
         required: false
         default: false
         type: boolean
@@ -43,13 +49,11 @@ on:
       BAYNEX_OPENAI_API_KEY:
         required: false
 
-permissions:
-  contents: read
-  pull-requests: read
-  statuses: write
+# Permissions are inherited from the caller workflow (least-privilege:
+# contents: read, statuses: write, and pull-requests: write when post-pr-comment is enabled).
 
 concurrency:
-  group: decisions-pr-review-${{ github.repository }}-${{ inputs.base-branch }}
+  group: decisions-pr-review-${{ github.repository }}-${{ inputs.base-branch }}-${{ inputs.pr-number || 'schedule' }}
   cancel-in-progress: false
 
 jobs:
@@ -57,7 +61,7 @@ jobs:
     name: ${{ inputs.diagnose-evidence && 'Review evidence diagnostic' || 'Decisions code diff review' }}
     if: github.ref == format('refs/heads/{0}', inputs.base-branch) && github.run_attempt == '1'
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Validate options
         if: inputs.diagnose-evidence && inputs.pr-number == ''
@@ -143,6 +147,7 @@ jobs:
           PR_CONTEXT_FILE: ${{ runner.temp }}/baynex-pr-review-context.json
           DECISIONS_REVIEW_PROVIDER: ${{ inputs.provider }}
           DECISIONS_STATE_DIR: ${{ runner.temp }}/gemini-decisions-state
+          DECISIONS_PR_RECEIPT_PATH: ${{ runner.temp }}/decisions-pr-receipt.json
           GEMINI_API_KEY: ${{ secrets.BAYNEX_GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.BAYNEX_OPENAI_API_KEY }}
         run: |
@@ -150,13 +155,18 @@ jobs:
           receipt=$(mktemp "${RUNNER_TEMP:-/tmp}/decisions-pr-result.XXXXXX")
           node "$GITHUB_WORKSPACE/review-kit/review-lint/bin/pr-review.mjs" > "$receipt"
           result=$?
+          if [ -n "${DECISIONS_PR_RECEIPT_PATH:-}" ] && [ -s "$receipt" ]; then
+            cp "$receipt" "$DECISIONS_PR_RECEIPT_PATH"
+          fi
           if [ -s "$receipt" ]; then
             cat "$receipt"
             evaluation=$(jq -r '.evaluation // "none"' "$receipt" 2>/dev/null || echo none)
             provider=$(jq -r '.provider // "unknown"' "$receipt" 2>/dev/null || echo unknown)
+            violated_rules=$(jq -r '[.results[]?.rule] | unique | join(",")' "$receipt" 2>/dev/null || true)
           else
             evaluation=none
             provider=unknown
+            violated_rules=''
           fi
           rm -f -- "$receipt"
           case "$result" in
@@ -169,7 +179,14 @@ jobs:
             fixture) state=error; description='Synthetic fixture observation' ;;
             provider)
               if [ "$provider" = gemini-decisions ]; then
-                description='Gemini Decisions review'
+                if [ "$state" = failure ] && [ -n "$violated_rules" ]; then
+                  description="Gemini Decisions review: violations [${violated_rules}]"
+                  if [ "${#description}" -gt 135 ]; then
+                    description="${description:0:134}]"
+                  fi
+                else
+                  description='Gemini Decisions review'
+                fi
               else
                 description='Decisions code diff review'
               fi
@@ -181,6 +198,31 @@ jobs:
             echo "description=$description" >> "$GITHUB_OUTPUT"
           fi
           exit "$result"
+
+      - name: Post code diff review comment on PR
+        if: always() && steps.reserve.outcome == 'success' && !inputs.diagnose-evidence && inputs.post-pr-comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.select.outputs.number }}
+          STATE: ${{ steps.evaluate.outputs.state || 'error' }}
+          DESCRIPTION: ${{ steps.evaluate.outputs.description || (steps.evaluate.outputs.state == 'error' && 'No verified evaluation' || 'Decisions code diff review') }}
+          DECISIONS_PR_RECEIPT_PATH: ${{ runner.temp }}/decisions-pr-receipt.json
+          DECISIONS_PR_COMMENT_PATH: ${{ runner.temp }}/decisions-pr-comment.md
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          PR_STATE=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.state // ""' 2>/dev/null || true)
+          if [ "$PR_STATE" != "open" ]; then
+            exit 0
+          fi
+          node "$GITHUB_WORKSPACE/review-kit/harness/scripts/format-pr-review-comment.mjs"
+          if [ -s "$DECISIONS_PR_COMMENT_PATH" ]; then
+            EXISTING_ID=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" --jq '[.[] | select(.body | contains("<!-- baynex-decisions-pr-review -->")) | .id] | last // empty' 2>/dev/null || true)
+            if [ -n "$EXISTING_ID" ]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$EXISTING_ID" -F "body=@$DECISIONS_PR_COMMENT_PATH" --silent || true
+            else
+              gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$DECISIONS_PR_COMMENT_PATH" || true
+            fi
+          fi
 
       - name: Publish the result on the reviewed commit
         if: always() && steps.reserve.outcome == 'success' && !inputs.diagnose-evidence
@@ -210,4 +252,4 @@ jobs:
 
       - name: Remove local contract selection
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/baynex-pr-review-context.json" "$RUNNER_TEMP/gemini-decisions-state"
+        run: rm -rf -- "$RUNNER_TEMP/baynex-pr-review-context.json" "$RUNNER_TEMP/gemini-decisions-state" "$RUNNER_TEMP/decisions-pr-receipt.json" "$RUNNER_TEMP/decisions-pr-comment.md"

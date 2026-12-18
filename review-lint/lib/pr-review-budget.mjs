@@ -2,8 +2,8 @@ import { requestEstimate } from './prompt.mjs';
 import { LintError } from './util.mjs';
 
 export const MAX_REQUEST_BYTES = 256_000;
-export const MAX_DIFF_BYTES = 512_000;
-export const MAX_COST_USD = 0.25;
+export const MAX_DIFF_BYTES = 2_000_000;
+export const MAX_COST_USD = 0.5;
 
 // Return the final provider payloads together with the manifest of the evidence
 // each contains. Throw before any transport call if a complete plan cannot fit.
@@ -37,17 +37,34 @@ export function planReviewRequests({ policy, evidence, expandedEvidence, questio
 
   // Keep each changed file and all of its questions together. Reserve every
   // batch and its required contracts before using any budget for optional ones.
-  const requests = [];
-  // The evaluator names each question with its file ID followed by an underscore.
-  const batch = items => draft(items, compact.filter(({ name }) =>
-    items.some(({ id }) => name.startsWith(id + '_'))), required);
-  for (const item of evidence) {
-    const previous = requests.at(-1);
-    const combined = previous && batch([...previous.items, item]);
-    if (combined && fitsRequest(combined)) requests[requests.length - 1] = combined;
-    else requests.push(batch([item]));
+  // Prefer richer expandedEvidence (12 context lines + full choice descriptions)
+  // across batches first, falling back to compact 3-line patches only when needed.
+  function packBatches(sourceItems, choiceQuestions) {
+    const batched = [];
+    const batch = items => draft(items, choiceQuestions.filter(({ name }) =>
+      items.some(({ id }) => name.startsWith(id + '_'))), required);
+    for (const item of sourceItems) {
+      const previous = batched.at(-1);
+      const combined = previous && batch([...previous.items, item]);
+      if (combined && fitsRequest(combined)) batched[batched.length - 1] = combined;
+      else batched.push(batch([item]));
+    }
+    return batched;
   }
-  if (!fitsRun(requests)) throw new LintError('request_budget', 'Review and requested contracts exceed the request or run budget');
+
+  let requests = null;
+  for (const [sourceItems, choiceQuestions] of [
+    [expandedEvidence, questions],
+    [evidence, questions],
+    [evidence, compact],
+  ]) {
+    const candidate = packBatches(sourceItems, choiceQuestions);
+    if (fitsRun(candidate)) {
+      requests = candidate;
+      break;
+    }
+  }
+  if (!requests) throw new LintError('request_budget', 'Review and requested contracts exceed the request or run budget');
 
   for (const [index, request] of requests.entries()) {
     for (const contract of optional) {

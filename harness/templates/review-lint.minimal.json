@@ -17,5 +17,17 @@
     "Cloudflare R2 immutable content-addressed objects should be cached to limit Class B GetObject volume; temporary/log/video buckets need lifecycle expiration rules; never place high-read buckets on Infrequent Access (IA) due to retrieval fees ($0.01/GB) and 30-day minimums.",
     "Cloudflare Workers observability configs with persisted logs must set an explicit head_sampling_rate (default <= 0.1) and redact_query_string: true instead of leaving implicit/explicit 1.0 full sampling without an allow-full-sampling justification.",
     "Non-blocking advisory: when a PR adds a new user-facing route, screen key, or API endpoint in a repository that maintains .baynex/spec-manifest.json, suggest adding or updating a matching feature entry if the new path/screen is unclassified (never treat as a hard merge blocker)."
+  ],
+  "exceptions": [
+    {
+      "files": ["migrations/**/*.sql", "**/migrations/**/*.sql"],
+      "rules": ["contract-lsp", "interface-isp", "extension-ocp", "dependency-dip", "domain-model", "comments-tests", "comment-value"],
+      "reason": "SQL migration files do not define OOP interfaces, derived classes, or unit tests; security, error-handling, naming, and responsibility remain enforced."
+    },
+    {
+      "files": ["test/**", "**/test/**", "**/integration_test/**", "**/tool/screenshots/**"],
+      "rules": ["contract-lsp", "interface-isp", "extension-ocp", "dependency-dip", "domain-model"],
+      "reason": "Test and screenshot harness files are verified for behavioral accuracy, comments-tests, naming, error-handling, and security without requiring out-of-diff OOP hierarchy contracts."
+    }
   ]
 }

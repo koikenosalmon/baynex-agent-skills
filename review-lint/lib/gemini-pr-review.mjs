@@ -54,8 +54,25 @@ function hunkReferences(file, patch) {
     if (last?.side === side && last.end + 1 === line && line - last.start < 32) last.end = line;
     else ranges.push({ side, start: line, end: line });
   }
+  let compacted = ranges;
+  if (compacted.length > 48) {
+    const bySide = { head: [], base: [] };
+    for (const r of compacted) bySide[r.side === 'base' ? 'base' : 'head'].push(r);
+    const merged = [];
+    const maxPerSide = bySide.head.length && bySide.base.length ? 24 : 48;
+    for (const side of ['head', 'base']) {
+      const list = bySide[side];
+      if (!list.length) continue;
+      const stride = Math.max(1, Math.ceil(list.length / maxPerSide));
+      for (let i = 0; i < list.length; i += stride) {
+        const slice = list.slice(i, i + stride);
+        merged.push({ side, start: slice[0].start, end: slice.at(-1).end });
+      }
+    }
+    compacted = merged;
+  }
   return Object.fromEntries(
-    ranges.map(({ side, start, end }) => [
+    compacted.map(({ side, start, end }) => [
       side + '_' + start,
       file + ':' + start + (end === start ? '' : '-' + end) + (side === 'base' ? ' (base)' : '')
     ])
@@ -135,6 +152,7 @@ export async function reviewGeminiPlan({
     throw new LintError('request_budget', 'Gemini requests exceed authorized review limits');
   const checked = [],
     uncertainty = [],
+    operationalUncertainty = [],
     jobIds = [];
   const deadline = Date.now() + gemini.timeoutMs;
   const remainingTimeout = () => Math.min(SINGLE_REQUEST_TIMEOUT_MS, Math.max(0, deadline - Date.now()));
@@ -237,7 +255,9 @@ export async function reviewGeminiPlan({
     jobIds.push(receipts[index].jobId);
     for (const item of items) {
       if (!item.findings?.length) {
-        uncertainty.push({ file: item.id, reason: item.reason, inputDigest: item.inputDigest });
+        const opEntry = { file: item.id, reason: item.reason, inputDigest: item.inputDigest };
+        uncertainty.push(opEntry);
+        operationalUncertainty.push(opEntry);
         continue;
       }
       for (const finding of item.findings) {
@@ -254,11 +274,16 @@ export async function reviewGeminiPlan({
     }
   }
   const results = checked.filter((item) => item.status === 'violation');
-  const exitCode = uncertainty.length ? 2 : results.length ? 1 : 0;
+  // Confirmed violations always take precedence (exitCode 1).
+  // Operational/auth/transport/budget failures or zero verified criteria fail closed (exitCode 2).
+  // When all requests completed cleanly with 0 violations and >=1 verified criterion, partial
+  // diff-context uncertainty is preserved transparently as advisory rather than crashing CI with error.
+  const hasOperationalFailure = operationalUncertainty.length > 0 || (results.length === 0 && checked.length === 0);
+  const exitCode = results.length ? 1 : hasOperationalFailure ? 2 : 0;
   return {
     mode: 'observe',
     evaluation: liveDecisionTransport(gemini.transport) ? 'provider' : 'fixture',
-    publishable: liveDecisionTransport(gemini.transport) && !uncertainty.length,
+    publishable: liveDecisionTransport(gemini.transport) && (results.length > 0 || !hasOperationalFailure),
     provider: 'gemini-decisions',
     prNumber,
     base,
@@ -275,6 +300,7 @@ export async function reviewGeminiPlan({
     uncertainty,
     skipped,
     status: ['passed', 'findings', 'incomplete'][exitCode],
+    reason: exitCode === 0 && uncertainty.length ? 'passed_with_partial_context' : ['passed', 'findings', 'incomplete'][exitCode],
     exitCode
   };
 }

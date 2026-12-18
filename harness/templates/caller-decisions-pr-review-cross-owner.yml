@@ -16,8 +16,12 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: write
   statuses: write
+
+concurrency:
+  group: decisions-pr-review-${{ github.event.inputs.pr_number || 'schedule' }}
+  cancel-in-progress: false
 
 jobs:
   review:
@@ -28,6 +32,7 @@ jobs:
       base-branch: main
       pr-number: ${{ inputs.pr_number || '' }}
       diagnose-evidence: ${{ inputs.diagnose_evidence == true }}
+      post-pr-comment: true
     secrets:
       BAYNEX_GEMINI_API_KEY: ${{ secrets.BAYNEX_GEMINI_API_KEY }}
       BAYNEX_OPENAI_API_KEY: ${{ secrets.BAYNEX_OPENAI_API_KEY }}
