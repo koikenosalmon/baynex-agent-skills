@@ -1,0 +1,33 @@
+name: Decisions PR Review Signal
+
+on:
+  pull_request:
+    # Set to [dev] if this repository's default branch is dev (supports main / dev).
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: decisions-pr-signal-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  signal:
+    name: Signal eligible same-repo PR
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      !startsWith(github.head_ref, 'canary/') &&
+      !contains(github.event.pull_request.labels.*.name, 'canary-probe') &&
+      !contains(github.event.pull_request.labels.*.name, 'do-not-merge')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Record eligible PR signal metadata
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "Eligible same-repo PR #${PR_NUMBER} at ${HEAD_SHA}"

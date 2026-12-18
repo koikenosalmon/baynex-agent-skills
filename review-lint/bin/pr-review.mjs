@@ -94,7 +94,8 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   if (!questions.length) return { status: 'no_eligible_changes', reason: 'no_eligible_changes', prNumber, base, head,
     provider: gemini ? 'gemini-decisions' : 'openai-decisions', evaluation: 'none', publishable: false, mode: 'observe', skipped,
     files: 0, requests: 0, checked: [], results: [], exitCode: 2 };
-  if (questions.length > 400) throw new LintError('question_limit', 'Patch exceeds the Decisions question limit');
+  const maxTotalQuestions = Math.min(2000, Math.max(400, policy.limits.maxRequests * policy.limits.maxQuestionsPerRequest));
+  if (questions.length > maxTotalQuestions) throw new LintError('question_limit', 'Patch exceeds the Decisions question limit');
   const prefix = stablePrefix(policy, docs, 'baynex-pr-review');
   // Every question uses the same diff-reading rules; keep them in trusted input once per request.
   prefix.input[0].content.push({ type: 'input_text', text: 'Consider the actual layer responsibilities. Judge the resulting code: minus lines are removed, plus lines take effect. For each file compare each hunkVersions.base with hunkVersions.head when supplied. The head is the code under review. Follow referencedContracts for visible imports; evaluate observable effects on callers and persisted data. Judge visible direct effects even when unrelated callers are absent. A rule about an absent extension or interface does not require inventing one. Other lines and supplied contracts are supporting evidence. Use insufficient_context when the relevant contract is missing.' });
@@ -136,14 +137,15 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
     const { title, direction } = RULES[id];
     return [id, { title, direction }];
   }));
-  const incomplete = results.some(item => item.status !== 'violation');
+  const confirmedViolations = results.filter(item => item.status === 'violation');
+  const incomplete = confirmedViolations.length === 0 && results.some(item => item.status !== 'violation');
   const missing = [...new Map(requests.flatMap(request => request.missing).map(item => [JSON.stringify(item), item])).values()];
   return { prNumber, base, head, provider: 'openai-decisions', evaluation: transport ? 'fixture' : 'provider',
-    publishable: !transport && !incomplete, reason: incomplete ? 'insufficient_context' : null,
-    status: incomplete ? 'incomplete' : results.length ? 'findings' : 'passed',
+    publishable: !transport && (confirmedViolations.length > 0 || !incomplete), reason: incomplete ? 'insufficient_context' : null,
+    status: confirmedViolations.length ? 'findings' : incomplete ? 'incomplete' : 'passed',
     files: evidence.length, coverage: requests.flatMap(({ items }) => items.map(({ file, layers, contextLines }) => ({ file, layers, contextLines }))),
     requests: requests.length, requestEvidence, supportingContracts: [...new Set(requests.flatMap(({ selected }) => selected.map(item => item.file)))],
-    unavailableContext: [...docsMissing, ...missing], ruleGuide, results, uncertainty, exitCode: incomplete ? 2 : results.length ? 1 : 0 };
+    unavailableContext: [...docsMissing, ...missing], ruleGuide, results, uncertainty, exitCode: confirmedViolations.length ? 1 : incomplete ? 2 : 0 };
 }
 
 // This is the scheduled/manual CLI boundary. Selecting Gemini requires a

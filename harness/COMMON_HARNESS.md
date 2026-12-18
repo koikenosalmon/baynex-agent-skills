@@ -10,6 +10,7 @@
 | --- | --- |
 | コード調査・バグ修正・機能実装・リファクタ・波及確認・UI/UX セルフレビュー・PR/反映 | [skills/baynex-dev/SKILL.md](skills/baynex-dev/SKILL.md) |
 | デザインモックアップ・実画面提示前の判断AIデザインレビュー（MCP / CLI・CI 不要） | [DESIGN_REVIEW_MCP.md](DESIGN_REVIEW_MCP.md) / [skills/baynex-dev/playbooks/ui-self-review.md](skills/baynex-dev/playbooks/ui-self-review.md) |
+| Decisions PR 差分レビュー・BX-182 自動起動・E2E セキュリティ通過関数束の導入・運用 | [DECISIONS_PR_REVIEW_GUIDE.md](DECISIONS_PR_REVIEW_GUIDE.md) |
 | 共通の緩いコード基準・検証方針 | [CODE_STANDARDS_COMMON.md](CODE_STANDARDS_COMMON.md) |
 | 開発・運用自動化の全体青写真と 5 領域標準契約（Migrate/Seed/Observe/Secure/Release） | [OPS_AUTOMATION_BLUEPRINT.md](OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](OPERATIONS_STANDARD.md) |
 | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | [CLOUD_COST_STANDARD.md](CLOUD_COST_STANDARD.md) |

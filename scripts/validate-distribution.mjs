@@ -148,6 +148,7 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/OPERATIONS_STANDARD.md',
     'harness/CLOUD_COST_STANDARD.md',
     'harness/DESIGN_REVIEW_MCP.md',
+    'harness/DECISIONS_PR_REVIEW_GUIDE.md',
     'harness/ERROR_MONITORING_GUIDE.md',
     'harness/README.md',
     'harness/hooks/pre-commit',
@@ -155,14 +156,20 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/scripts/cf-issue-triage.mjs',
     'harness/scripts/design-review.mjs',
     'harness/scripts/design-review-mcp.mjs',
+    'harness/scripts/dispatch-pr-decision-reviews.mjs',
+    'harness/scripts/format-pr-review-comment.mjs',
     'harness/scripts/mac-resource-guard.mjs',
     'harness/scripts/ops-check.mjs',
+    'harness/scripts/pr-e2e-security-review.mjs',
     'harness/scripts/quality-gate.mjs',
     'harness/scripts/safe-outputs-validator.mjs',
     'harness/scripts/select-pr-review.mjs',
     'harness/scripts/stash-run.mjs',
     'harness/templates/caller-decisions-pr-review.yml',
     'harness/templates/caller-decisions-pr-review-cross-owner.yml',
+    'harness/templates/caller-decisions-pr-signal.yml',
+    'harness/templates/caller-decisions-pr-dispatch.yml',
+    'harness/templates/caller-decisions-e2e-security-review.yml',
     'harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md',
     'harness/templates/error-monitor/flutter/baynex_error_monitor.dart',
     'harness/templates/error-monitor/server/baynex-error-monitor.mjs',
@@ -182,6 +189,10 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'review-lint/README.md',
     'review-lint/bin/pr-review.mjs',
     'review-lint/bin/review-lint.mjs',
+    'review-lint/lib/e2e-ast-extractor.mjs',
+    'review-lint/lib/e2e-security-review.mjs',
+    'review-lint/lib/e2e-security-rules.mjs',
+    'review-lint/lib/e2e-v8-coverage.mjs',
     'review-lint/lib/pr-context-request.mjs',
     'review-lint/lib/gemini-pr-live.mjs',
     'review-lint/lib/review-layers.mjs',
@@ -359,6 +370,27 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
       `caller-decisions-pr-review-cross-owner.yml: must explicitly pass ${secretName}`,
     );
   }
+
+  // Validate BX-182 2-stage auto-dispatch and Layer 2 E2E VM separation templates.
+  const signalTpl = await readFile(join(baseDir, 'harness/templates/caller-decisions-pr-signal.yml'), 'utf8');
+  assert(/^permissions:\n  contents: read\n/m.test(signalTpl), 'caller-decisions-pr-signal.yml: must be contents:read only');
+  assert(!/\bsecrets\./.test(signalTpl), 'caller-decisions-pr-signal.yml: must not reference secrets');
+  const dispatchTpl = await readFile(join(baseDir, 'harness/templates/caller-decisions-pr-dispatch.yml'), 'utf8');
+  assert(
+    dispatchTpl.includes("workflows: ['Decisions PR Review Signal']") &&
+      dispatchTpl.includes('repository: koikenosalmon/baynex-agent-skills') &&
+      dispatchTpl.includes('REVIEW_BASE_BRANCH: ${{ github.event.repository.default_branch }}'),
+    'caller-decisions-pr-dispatch.yml: invalid BX-182 dispatcher contract',
+  );
+  assert(!/\bsecrets\./.test(dispatchTpl), 'caller-decisions-pr-dispatch.yml: must use GITHUB_TOKEN only without secrets');
+  const e2eTpl = await readFile(join(baseDir, 'harness/templates/caller-decisions-e2e-security-review.yml'), 'utf8');
+  const e2eExtractSection = e2eTpl.split(/^  e2e-security-review:/m)[0] || '';
+  assert(
+    /^  extract:\n/m.test(e2eTpl) &&
+      !/\bsecrets\./.test(e2eExtractSection) &&
+      !/:\s*write\b/.test(e2eExtractSection),
+    'caller-decisions-e2e-security-review.yml: extract job must be secret-free and read-only',
+  );
 
   // Validate harness-export-manifest.json integrity.
   const manifest = JSON.parse(await readFile(join(baseDir, 'harness-export-manifest.json'), 'utf8'));

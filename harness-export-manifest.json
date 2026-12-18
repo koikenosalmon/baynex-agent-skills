@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "3a890b34b262df3ff258c5e9c60320b3fe1b3db8",
-  "exportedAt": "2026-12-16T02:16:34.036Z",
+  "sourceCommit": "f75f5574f8b9bcd8a794c5988c29b17f0e9cfcee",
+  "exportedAt": "2026-12-18T02:45:15.213Z",
   "kitRepository": "koikenosalmon/baynex-agent-skills",
   "files": [
     {
       "path": ".github/workflows/decisions-pr-review.yml",
-      "sha256": "87216ad645566b5ba417dd6698c5087ac6fb357b657be546887605a0b1f5ccd1",
-      "bytes": 8569
+      "sha256": "a3c7ef07c06bff32403771d6ac1d447fb0ed433e8c6914170b24877db193c8b6",
+      "bytes": 11427
     },
     {
       "path": ".github/workflows/feature-5pillars-sync.yml",
-      "sha256": "10227867c3cb4a6f83b1c23654c45c57f9c172dedd9312db801328680426cd9d",
-      "bytes": 8381
+      "sha256": "6037d2aa6c8ac1bd925f96de7263b18e8624a6e1ba159d49ba0ceeed885ab1b0",
+      "bytes": 8383
     },
     {
       "path": "harness/CLOUD_COST_STANDARD.md",
@@ -26,8 +26,13 @@
     },
     {
       "path": "harness/COMMON_HARNESS.md",
-      "sha256": "c3cf69874e99b36e21e91b60f844bca3450f37932d4b748ee4149e68b424f61b",
-      "bytes": 7479
+      "sha256": "a95d82c386b83c179ba1d15cd7ee63df0ad2fd4a9d90bdff4ffe41fb6b6d855f",
+      "bytes": 7658
+    },
+    {
+      "path": "harness/DECISIONS_PR_REVIEW_GUIDE.md",
+      "sha256": "bab4513a0797c0357cb02b473bc5623cf1be0741485ce2d616074ec99bd5da6c",
+      "bytes": 6408
     },
     {
       "path": "harness/DESIGN_REVIEW_MCP.md",
@@ -66,8 +71,8 @@
     },
     {
       "path": "harness/README.md",
-      "sha256": "d76fa0c028fc8988acdf0a29e947bad0f9172cb5cf57cafb741179ada4c93908",
-      "bytes": 11810
+      "sha256": "b91f5db1d8cbae8d050990e3258486c42fb4766e8716956d644324f4f3a5d080",
+      "bytes": 13612
     },
     {
       "path": "harness/scripts/baynex-e2e-sync.mjs",
@@ -81,8 +86,8 @@
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "76a96f9639eb4390be04c43a50dc167976596bfded4e6e95790d04efc779a318",
-      "bytes": 36429
+      "sha256": "bb01f7787e5c9a8fbaa72d75a4b00b57f3f10e720e59ef82cb0de69901d52238",
+      "bytes": 40391
     },
     {
       "path": "harness/scripts/baynex-ui-sync.mjs",
@@ -105,6 +110,11 @@
       "bytes": 35033
     },
     {
+      "path": "harness/scripts/dispatch-pr-decision-reviews.mjs",
+      "sha256": "9f42a8b47105e5f9e4f82b6f42b8b9960a34b4aba87263a2a967b9f33b0bb67a",
+      "bytes": 11200
+    },
+    {
       "path": "harness/scripts/feature-manifest.mjs",
       "sha256": "30912e894cdd315fcf010257fdf2eebd8f1526023bb04a262ee12b4a3d1a52c2",
       "bytes": 16226
@@ -113,6 +123,11 @@
       "path": "harness/scripts/feature-sync-client.mjs",
       "sha256": "48ae02eaf1ad15679d374e44a30e280bc21cfbc96fcfab67848ef4d3941c07dc",
       "bytes": 12178
+    },
+    {
+      "path": "harness/scripts/format-pr-review-comment.mjs",
+      "sha256": "41aa527b76ae96e38df3ff8a1d3d0c4e88ef27a7601db2071df041b2e0cb9158",
+      "bytes": 5246
     },
     {
       "path": "harness/scripts/mac-resource-guard.mjs",
@@ -128,6 +143,11 @@
       "path": "harness/scripts/ops-check.mjs",
       "sha256": "a479e8c29106213afe91d1f28fd7e32ff7c2bfd560e62102681d4fa4849f77c6",
       "bytes": 45488
+    },
+    {
+      "path": "harness/scripts/pr-e2e-security-review.mjs",
+      "sha256": "99512c52cb2ff96cb02a168233a10743416d3398ba5aac3fd93534689077b4c3",
+      "bytes": 12399
     },
     {
       "path": "harness/scripts/quality-gate.mjs",
@@ -340,14 +360,29 @@
       "bytes": 4330
     },
     {
+      "path": "harness/templates/caller-decisions-e2e-security-review.yml",
+      "sha256": "2853644829a50ea21ae5a1374942011e5004fd798e479bc6c055c8a5afae7798",
+      "bytes": 11733
+    },
+    {
+      "path": "harness/templates/caller-decisions-pr-dispatch.yml",
+      "sha256": "41d207deef9bb4a48d7f49fa9c4eb953dc7cbe6c16170900b3d596cbbdc3d32c",
+      "bytes": 2375
+    },
+    {
       "path": "harness/templates/caller-decisions-pr-review-cross-owner.yml",
-      "sha256": "db81d143a19b0b995c499d625d34bac1bbe007ac2dcd1377da031bbc0198e5d9",
-      "bytes": 929
+      "sha256": "8599b15a5160cccf87eefe815edf07ec978fd840a2d35ef79b4784bf8f04d65b",
+      "bytes": 1080
     },
     {
       "path": "harness/templates/caller-decisions-pr-review.yml",
-      "sha256": "e0207cb5412f666f72b660629e4456ce4ff84fa32ebbd73dd2ef56bc81c965dd",
-      "bytes": 805
+      "sha256": "cffee28e18fb2e9272b12a314c268459afcf91d3613cc1834d5b46a7a8c2638c",
+      "bytes": 956
+    },
+    {
+      "path": "harness/templates/caller-decisions-pr-signal.yml",
+      "sha256": "89a7a324e152569e4b73c0849e65fe3b0d2ffe7647dd3ff05eba976b301cbd28",
+      "bytes": 1073
     },
     {
       "path": "harness/templates/caller-feature-5pillars-sync.yml",
@@ -431,8 +466,8 @@
     },
     {
       "path": "harness/templates/review-lint.minimal.json",
-      "sha256": "28beb5c41b39bebf7272ba0b51bc99d45ea47d8cf050609eb4f98e89bcc51b89",
-      "bytes": 2016
+      "sha256": "9e87ac4c7e682b0f39928d0a9c27897dbada18f4152aa6bdf69ff14ac3abcb55",
+      "bytes": 2829
     },
     {
       "path": "harness/templates/ui-capture/flutter/bx_ui_capture.dart",
@@ -446,8 +481,8 @@
     },
     {
       "path": "review-lint/bin/pr-review.mjs",
-      "sha256": "f547b7d197751d084ee24f94b93a695c1c1cde900db6a122f05bda6dba248a93",
-      "bytes": 13753
+      "sha256": "2ef05e0e111e5f574c864eaea4f095797abccf25b4b7ed709bc481f52a9d6e8b",
+      "bytes": 14071
     },
     {
       "path": "review-lint/bin/review-lint.mjs",
@@ -456,7 +491,7 @@
     },
     {
       "path": "review-lint/lib/config.mjs",
-      "sha256": "949ae32f433b953a15f545afd017b7f3efe8cb9abc1c45397e011a85a5f1b027",
+      "sha256": "79c5d9b77fed29f5c05324a473c6aaf5c328dbbc92e3f14240b9c3d385c26f99",
       "bytes": 3341
     },
     {
@@ -465,14 +500,34 @@
       "bytes": 4641
     },
     {
+      "path": "review-lint/lib/e2e-ast-extractor.mjs",
+      "sha256": "25abd654690e4f79e1d219821f2aae8d3cd2d379dd91677c740c894454089679",
+      "bytes": 23207
+    },
+    {
+      "path": "review-lint/lib/e2e-security-review.mjs",
+      "sha256": "095544100d7c8615fdeff1901e6ae1c709d6a71f6a68c4771221eb7754d7496e",
+      "bytes": 9565
+    },
+    {
+      "path": "review-lint/lib/e2e-security-rules.mjs",
+      "sha256": "72027539d19cd92a4f6d6261a57af7d8d1455eb53dc484579fa66ba1d4457677",
+      "bytes": 10464
+    },
+    {
+      "path": "review-lint/lib/e2e-v8-coverage.mjs",
+      "sha256": "1d2d53e8920ceba238810b1a393aa4292f4b9207fca3fc25637ab890506568d0",
+      "bytes": 7009
+    },
+    {
       "path": "review-lint/lib/engine.mjs",
       "sha256": "829506384c6d75d66cd7bf0cf07dde5f7b4ade2361ad7113c0d6b03540522a0e",
       "bytes": 17630
     },
     {
       "path": "review-lint/lib/gemini-decisions.mjs",
-      "sha256": "a9b1f8fb4bd1173168a66069684ef6dc78071ec9befdd6714327bbde3c41d02e",
-      "bytes": 16027
+      "sha256": "73f7c0a23668721c1d350b3cee393c5e773da7245c576a1979c7939ed8fc3256",
+      "bytes": 16026
     },
     {
       "path": "review-lint/lib/gemini-pr-fixture.mjs",
@@ -481,13 +536,13 @@
     },
     {
       "path": "review-lint/lib/gemini-pr-live.mjs",
-      "sha256": "1211c252d1945dbfa46ff12e24ba05a7d478817b3c618c2e9084efac166b7b00",
+      "sha256": "300e4c2e295129ccbb99a278d07acb979a5ed0298101baf0ee2ded315a5691c6",
       "bytes": 3283
     },
     {
       "path": "review-lint/lib/gemini-pr-review.mjs",
-      "sha256": "13a131daf2b2ca05c4512226384c3f39af0990390208820d8ddcc5f9ebcad304",
-      "bytes": 10154
+      "sha256": "995dbcb87ae9f66f9b95130c49b931613a959c6f5c5455ee7871b5fb427807e5",
+      "bytes": 11595
     },
     {
       "path": "review-lint/lib/git.mjs",
@@ -516,8 +571,8 @@
     },
     {
       "path": "review-lint/lib/pr-review-budget.mjs",
-      "sha256": "41c9e2571078916eeb1e69ae9fcc49257d1e6021640aab8a9cb290775cafd9e1",
-      "bytes": 3150
+      "sha256": "e1aea4f8da411f021dcb4defe5f589d3b260bb84068daaa2e876aa1e8986156c",
+      "bytes": 3641
     },
     {
       "path": "review-lint/lib/pr-review-evidence.mjs",

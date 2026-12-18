@@ -72,7 +72,7 @@ node scripts/baynex-mcp-stdio.mjs --verify
 
 ## Common Harness & Decisions PR Review kit
 
-他プロジェクト（Node/TS・Flutter/Dart・Python など）へ、共通開発ハーネス v1.5.0（`COMMON_HARNESS.md`、`CODE_STANDARDS_COMMON.md`、`CLOUD_COST_STANDARD.md`、CI不要の判断AIデザインレビュー MCP 連携 `DESIGN_REVIEW_MCP.md` / `design-review.mjs` / 単体軽量 stdio MCP サーバー `design-review-mcp.mjs` / `templates/mcp-design-review.json`〔`R-COP-09`・`R-LAY-14` 込み〕、Native・サーバー共通エラー＆サイレント異常監視ガイド・SDK テンプレート `ERROR_MONITORING_GUIDE.md` / `templates/error-monitor/*`、`baynex-dev` スキル＋オフライン UI/UX セルフレビュー検索 CLI、Strands Stash 出力退避 `stash-run.mjs`、Mac mini リソース保護 `mac-resource-guard.mjs`、最小品質ゲート `quality-gate.mjs`）、運用自動化パック v1（`OPS_AUTOMATION_BLUEPRINT.md`、`OPERATIONS_STANDARD.md`、`ops-check.mjs`、`cf-issue-triage.mjs`、`safe-outputs-validator.mjs`、スタック別テンプレート `templates/ops/*`）、および再利用可能な Decisions PR 差分レビュー（Gemini / OpenAI Decisions API・`operations` / `presentation` UX 観点 `RUBRIC_VERSION 2.3.0` 対応）を 1 コマンドでインポート・再同期できます。詳細は [harness/README.md](harness/README.md) と [review-lint/README.md](review-lint/README.md) を参照してください。
+他プロジェクト（Node/TS・Flutter/Dart・Python など）へ、共通開発ハーネス v1.8.0（`COMMON_HARNESS.md`、`CODE_STANDARDS_COMMON.md`、`CLOUD_COST_STANDARD.md`、`DECISIONS_PR_REVIEW_GUIDE.md`、CI不要の判断AIデザインレビュー MCP 連携 `DESIGN_REVIEW_MCP.md` / `design-review.mjs` / 単体軽量 stdio MCP サーバー `design-review-mcp.mjs` / `templates/mcp-design-review.json`、Native・サーバー共通エラー＆サイレント異常監視ガイド・SDK テンプレート `ERROR_MONITORING_GUIDE.md` / `templates/error-monitor/*`、`baynex-dev` スキル＋オフライン UI/UX セルフレビュー検索 CLI、Strands Stash 出力退避 `stash-run.mjs`、Mac mini リソース保護 `mac-resource-guard.mjs`、最小品質ゲート `quality-gate.mjs`）、運用自動化パック v1（`OPS_AUTOMATION_BLUEPRINT.md`、`OPERATIONS_STANDARD.md`、`ops-check.mjs`、`cf-issue-triage.mjs`、`safe-outputs-validator.mjs`、スタック別テンプレート `templates/ops/*`）、および二層判断AI PR レビュー（強化版 `@baynex/review-lint`〔独立 `security` ルール・確定違反優先・大型 PR 予算/トークン/hunk 圧縮・部分差分分離・E2E 通過関数束エンジン〕、BX-182 2段階 `workflow_run` 自動起動テンプレート〔`main`/`dev` 両対応・`GITHUB_TOKEN` 完結〕、Layer 2 E2E セキュリティ通過関数束テンプレート）を 1 コマンドでインポート・再同期できます。詳細は [harness/README.md](harness/README.md)、[harness/DECISIONS_PR_REVIEW_GUIDE.md](harness/DECISIONS_PR_REVIEW_GUIDE.md)、および [review-lint/README.md](review-lint/README.md) を参照してください。
 
 ### 1 コマンドでの導入・再同期
 
@@ -129,8 +129,12 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: write
   statuses: write
+
+concurrency:
+  group: decisions-pr-review-${{ github.event.inputs.pr_number || 'schedule' }}
+  cancel-in-progress: false
 
 jobs:
   review:
@@ -141,9 +145,11 @@ jobs:
       base-branch: main
       pr-number: ${{ inputs.pr_number || '' }}
       diagnose-evidence: ${{ inputs.diagnose_evidence == true }}
+      post-pr-comment: true
     secrets: inherit
 ```
 
+- 通常 PR 作成・更新時に自動でレビューを起動したい場合は `--with-auto-dispatch` を付けて `init` / `sync` するか、[harness/templates/caller-decisions-pr-signal.yml](harness/templates/caller-decisions-pr-signal.yml) と [harness/templates/caller-decisions-pr-dispatch.yml](harness/templates/caller-decisions-pr-dispatch.yml) を配置します（`main` / `dev` 両対応・`GITHUB_TOKEN` 完結・BX-182 準拠）。
 - 別オーナー／別組織のリポジトリから呼ぶ場合は `--cross-owner` を付けて `init` するか、[harness/templates/caller-decisions-pr-review-cross-owner.yml](harness/templates/caller-decisions-pr-review-cross-owner.yml) を使い、`BAYNEX_GEMINI_API_KEY` / `BAYNEX_OPENAI_API_KEY` を明示的に渡してください。
 - 再現性を固定したい場合は `@main` / `kit-ref: main` の代わりに特定のコミット SHA（またはリリースブランチ）を指定できます。
 

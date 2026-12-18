@@ -27,7 +27,7 @@ on:
         description: Git ref of the kit repository
         required: false
         type: string
-        default: "v1"
+        default: "main"
       run-manifest:
         description: Validate and sync .baynex/spec-manifest.json v2
         required: false
