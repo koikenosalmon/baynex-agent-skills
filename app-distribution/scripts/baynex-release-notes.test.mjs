@@ -101,3 +101,30 @@ test('shallow clone still emits valid available history', (t) => {
   git(repo, 'clone', '--depth=1', `file://${join(repo, '..', 'remote.git')}`, '-b', 'qa', shallow);
   assert.equal(notes(shallow), `最近の変更:\n- Latest change\n\n[baynex]\nbranch: qa\ncommit: ${git(shallow, 'rev-parse', 'HEAD')}\nrun: https://github.com/example/app/actions/runs/42\n`);
 });
+
+test('release branch with leading v or prerelease/build suffix emits normalized version', (t) => {
+  const repo = fixture(t);
+  for (const [branch, expected] of [
+    ['release/v1.4.0', '1.4.0'],
+    ['release/1.2.3+4', '1.2.3+4'],
+    ['release/1.2.3-beta.1', '1.2.3-beta.1'],
+    ['release/1.2', '1.2'],
+  ]) {
+    git(repo, 'switch', '-C', branch);
+    assert.equal(tail(repo, branch), `branch: ${branch}\ncommit: ${git(repo, 'rev-parse', 'HEAD')}\nrun: https://github.com/example/app/actions/runs/42\nversion: ${expected}\n`);
+  }
+});
+
+test('non-version release branches omit version and release merge metadata', (t) => {
+  const repo = fixture(t);
+  const base = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'switch', '-c', 'ai/feature-merged', base);
+  commit(repo, 'Feature work');
+  git(repo, 'push', '-u', 'origin', 'ai/feature-merged');
+  for (const branch of ['release/main-up-to-pr534', 'release/anything-goes', 'release/7']) {
+    git(repo, 'switch', '-C', branch, base);
+    git(repo, 'merge', '--no-ff', '-m', 'Merge pull request #99 from org/ai/feature-merged', 'ai/feature-merged');
+    const output = tail(repo, branch);
+    assert.equal(output, `branch: ${branch}\ncommit: ${git(repo, 'rev-parse', 'HEAD')}\nrun: https://github.com/example/app/actions/runs/42\n`);
+  }
+});
