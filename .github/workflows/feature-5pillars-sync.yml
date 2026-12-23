@@ -33,6 +33,11 @@ on:
         required: false
         type: boolean
         default: true
+      run-architecture:
+        description: Scan and sync deterministic project architecture & tech stack snapshot
+        required: false
+        type: boolean
+        default: true
       test-command:
         description: Optional shell command producing test output at test-report-path
         required: false
@@ -89,7 +94,7 @@ on:
         type: number
         default: 3
       explainer-tts:
-        description: Pluggable TTS provider (edge-tts|gemini-tts|local-oss|silent)
+        description: Pluggable TTS provider (edge-tts|local-oss|silent)
         required: false
         type: string
         default: "edge-tts"
@@ -98,9 +103,6 @@ on:
         required: false
         type: string
         default: "22"
-    secrets:
-      GEMINI_API_KEY:
-        required: false
 
 permissions:
   contents: read
@@ -216,7 +218,6 @@ jobs:
         env:
           BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
           BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
           ARGS=(
@@ -232,3 +233,15 @@ jobs:
             ARGS+=(--major "${{ inputs.explainer-major }}" --force)
           fi
           node "$SCRIPTS/baynex-explainer-sync.mjs" "${ARGS[@]}"
+
+      - name: 6. Scan & sync project architecture snapshot
+        if: inputs.run-architecture
+        shell: bash
+        env:
+          BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
+          BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
+        run: |
+          SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
+          if [ -f "$SCRIPTS/architecture-scan.mjs" ]; then
+            node "$SCRIPTS/architecture-scan.mjs" --sync --auth oidc --api-origin "${{ inputs.api-origin }}"
+          fi
