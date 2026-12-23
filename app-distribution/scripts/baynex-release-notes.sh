@@ -12,6 +12,15 @@ clean() {
 theme_branch() {
   [[ $1 =~ ^ai/feature-[A-Za-z0-9._/-]+$ || $1 =~ ^feature/[A-Za-z0-9._/-]+$ || $1 =~ ^epic/[A-Za-z0-9._/-]+$ ]]
 }
+release_version() {
+  local LC_ALL=C
+  local candidate=$1
+  local re='^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$'
+  [[ $candidate =~ $re ]] || return 0
+  local normalized=${candidate#v}
+  (( ${#normalized} <= 80 )) || return 0
+  printf '%s' "$normalized"
+}
 csv_limit() {
   local result='' item
   while IFS= read -r item; do
@@ -39,9 +48,12 @@ printf 'branch: %s\ncommit: %s\n' "$branch" "$(printf '%s' "$commit" | tr 'A-F' 
 if [[ $server == https://github.com && $repository =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $run_id =~ ^[0-9]+$ ]]; then
   printf 'run: %s/%s/actions/runs/%s\n' "$server" "$repository" "$run_id"
 fi
+release_ver=''
 if [[ $branch == release/* ]]; then
-  version=$(clean "${branch#release/}" 80)
-  [[ -n $version ]] && printf 'version: %s\n' "$version"
+  release_ver=$(release_version "${branch#release/}")
+fi
+if [[ -n $release_ver ]]; then
+  printf 'version: %s\n' "$release_ver"
 fi
 
 # Collect task IDs from recent subjects. Keep whole IDs and stop before the 200-character field limit.
@@ -51,7 +63,7 @@ tasks=$(git log -200 --format=%s HEAD | sed -nE 's/^Implement ([A-Za-z0-9_-]+)$/
 theme_id=$(git log -200 --format=%b HEAD | sed -nE 's/^Baynex-Theme:[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*$/\1/p' | sed -n '1p')
 [[ -z $theme_id ]] || printf 'theme: %s\n' "$(clean "$theme_id" 200)"
 
-if [[ $branch == release/* ]]; then
+if [[ -n $release_ver ]]; then
   history=$(mktemp)
   remote=$(mktemp)
   merge_branch_re="^Merge branch '([^']+)'"
