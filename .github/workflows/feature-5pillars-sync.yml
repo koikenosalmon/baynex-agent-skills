@@ -255,6 +255,7 @@ jobs:
           path: .baynex-arch-kit
           sparse-checkout: |
             harness/scripts/architecture-scan.mjs
+            harness/scripts/feature-sync-client.mjs
           sparse-checkout-cone-mode: false
 
       - name: 6. Scan & sync project architecture snapshot
