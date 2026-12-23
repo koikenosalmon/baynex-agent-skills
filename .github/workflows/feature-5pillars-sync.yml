@@ -234,6 +234,29 @@ jobs:
           fi
           node "$SCRIPTS/baynex-explainer-sync.mjs" "${ARGS[@]}"
 
+      - name: 6a. Checkout harness kit when architecture-scan.mjs is missing locally
+        if: inputs.run-architecture
+        shell: bash
+        env:
+          SCRIPTS_DIR: ${{ steps.harness.outputs.scripts_dir }}
+        run: |
+          if [ ! -f "$SCRIPTS_DIR/architecture-scan.mjs" ]; then
+            echo "ARCH_KIT_NEEDED=1" >> "$GITHUB_ENV"
+          else
+            echo "ARCH_KIT_NEEDED=0" >> "$GITHUB_ENV"
+          fi
+
+      - name: 6b. Fetch architecture-scan.mjs from kit repository when not vendored
+        if: inputs.run-architecture && env.ARCH_KIT_NEEDED == '1'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.kit-repository }}
+          ref: ${{ inputs.kit-ref }}
+          path: .baynex-arch-kit
+          sparse-checkout: |
+            harness/scripts/architecture-scan.mjs
+          sparse-checkout-cone-mode: false
+
       - name: 6. Scan & sync project architecture snapshot
         if: inputs.run-architecture
         shell: bash
@@ -242,6 +265,12 @@ jobs:
           BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
         run: |
           SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
-          if [ -f "$SCRIPTS/architecture-scan.mjs" ]; then
-            node "$SCRIPTS/architecture-scan.mjs" --sync --auth oidc --api-origin "${{ inputs.api-origin }}"
+          SCAN_SCRIPT="$SCRIPTS/architecture-scan.mjs"
+          if [ ! -f "$SCAN_SCRIPT" ] && [ -f ".baynex-arch-kit/harness/scripts/architecture-scan.mjs" ]; then
+            SCAN_SCRIPT=".baynex-arch-kit/harness/scripts/architecture-scan.mjs"
           fi
+          if [ ! -f "$SCAN_SCRIPT" ]; then
+            echo "::error::architecture-scan.mjs not found in local harness or kit checkout"
+            exit 1
+          fi
+          node "$SCAN_SCRIPT" --sync --auth oidc --api-origin "${{ inputs.api-origin }}"
