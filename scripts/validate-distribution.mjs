@@ -198,6 +198,12 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'review-lint/lib/review-layers.mjs',
     'review-lint/schemas/decisions-request.schema.json',
     'review-lint/schemas/decisions-response.schema.json',
+    '.github/workflows/storybook-gate.yml',
+    'harness/STORYBOOK_GATE_GUIDE.md',
+    'harness/scripts/storybook-gate.mjs',
+    'harness/scripts/storybook-verify.mjs',
+    'harness/templates/caller-storybook-gate.yml',
+    'harness/templates/storybook/flutter/baynex_story_contract.dart',
     '.github/workflows/decisions-pr-review.yml',
     'harness-export-manifest.json',
   ];

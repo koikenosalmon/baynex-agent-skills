@@ -1,0 +1,169 @@
+name: Storybook Gate
+
+# Pull request: a new or changed screen needs a touchable Storybook screen that opens and works.
+# Default branch (publish: true): the same checks, then publishes to Baynex with GitHub OIDC.
+# What to check is read from .baynex/storybook-screens.json in the caller. Permissions come from the caller, so pull
+# request runs, which execute unreviewed code, never hold an OIDC token.
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: Publish the verified Storybook to Baynex (the calling job needs id-token write)
+        required: false
+        type: boolean
+        default: false
+      require-catalog-coverage:
+        description: Fail after publishing while a screen registered in the Baynex UI catalog has no Storybook
+        required: false
+        type: boolean
+        default: true
+      flutter-version:
+        description: Flutter version, the same one the app is released with
+        required: true
+        type: string
+      setup-command:
+        description: Optional shell command run before flutter pub get, for example private dependency access
+        required: false
+        type: string
+        default: ""
+      screens-file:
+        description: Screen registry with the gate settings
+        required: false
+        type: string
+        default: ".baynex/storybook-screens.json"
+      manifest-path:
+        description: Path to .baynex/spec-manifest.json
+        required: false
+        type: string
+        default: ".baynex/spec-manifest.json"
+      environment:
+        description: Published environment head (prod|dev)
+        required: false
+        type: string
+        default: "prod"
+      api-origin:
+        description: Baynex API origin for GitHub OIDC endpoints
+        required: false
+        type: string
+        default: "https://api.baynex.jp"
+      runner:
+        description: Runner label (Playwright needs an Ubuntu image it supports)
+        required: false
+        type: string
+        default: "ubuntu-24.04"
+      kit-repository:
+        description: Public harness kit repository hosting scripts
+        required: false
+        type: string
+        default: "koikenosalmon/baynex-agent-skills"
+      kit-ref:
+        description: Git ref of the kit repository
+        required: false
+        type: string
+        default: "main"
+    secrets:
+      GIT_DEPENDENCY_SSH_KEY:
+        required: false
+      GIT_DEPENDENCY_TOKEN:
+        required: false
+
+jobs:
+  storybook:
+    name: Storybook
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 35
+    env:
+      SCREENS_FILE: ${{ inputs.screens-file }}
+      MANIFEST_PATH: ${{ inputs.manifest-path }}
+      GATE: .harness-stash/kit/harness/scripts/storybook-gate.mjs
+    steps:
+      # A pull_request checkout is the merge commit; its first parent is the base branch.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.kit-repository }}
+          ref: ${{ inputs.kit-ref }}
+          path: .harness-stash/kit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 1. Every changed screen has a touchable Storybook screen
+        id: gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          DIFF=()
+          if [ "$EVENT_NAME" = pull_request ]; then DIFF=(--base HEAD^1 --head HEAD); fi
+          node "$GATE" check "${DIFF[@]}" --screens-file "$SCREENS_FILE" --manifest "$MANIFEST_PATH" \
+            --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: 2. Set up Flutter
+        if: steps.gate.outputs.verify == 'true' || inputs.publish
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+
+      - name: 3. Build the Storybook with every runtime file bundled
+        if: steps.gate.outputs.verify == 'true' || inputs.publish
+        shell: bash
+        env:
+          SETUP_COMMAND: ${{ inputs.setup-command }}
+          PACKAGE_ROOT: ${{ steps.gate.outputs.package-root }}
+          STORY_TARGET: ${{ steps.gate.outputs.story-target }}
+          GIT_DEPENDENCY_SSH_KEY: ${{ secrets.GIT_DEPENDENCY_SSH_KEY }}
+          GIT_DEPENDENCY_TOKEN: ${{ secrets.GIT_DEPENDENCY_TOKEN }}
+        run: |
+          # Sourced, so GIT_CONFIG_* and similar settings reach flutter pub get.
+          if [ -n "$SETUP_COMMAND" ]; then
+            printf '%s\n' "$SETUP_COMMAND" > "$RUNNER_TEMP/storybook-setup.sh"
+            source "$RUNNER_TEMP/storybook-setup.sh"
+          fi
+          cd "$PACKAGE_ROOT"
+          timeout 300 flutter pub get
+          timeout 900 flutter build web -t "$STORY_TARGET" --release --no-wasm-dry-run --no-web-resources-cdn
+
+      - name: 4. Open and operate every screen in the production sandbox
+        if: steps.gate.outputs.verify == 'true' || inputs.publish
+        shell: bash
+        env:
+          PACKAGE_ROOT: ${{ steps.gate.outputs.package-root }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund playwright@1.55.1
+          npx --prefix "$RUNNER_TEMP/playwright" playwright install --with-deps chromium
+          timeout 900 node "$GATE" verify --dir "$PACKAGE_ROOT/build/web" --screens-file "$SCREENS_FILE" \
+            --playwright-dir "$RUNNER_TEMP/playwright" --capture-dir "$RUNNER_TEMP/storybook-captures" \
+            --summary "$GITHUB_STEP_SUMMARY" --json "$RUNNER_TEMP/storybook-captures/result.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && (steps.gate.outputs.verify == 'true' || inputs.publish)
+        with:
+          name: storybook-captures
+          retention-days: 7
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/storybook-captures
+
+      - name: 5. Register new screens and publish via GitHub OIDC
+        if: inputs.publish
+        shell: bash
+        env:
+          PACKAGE_ROOT: ${{ steps.gate.outputs.package-root }}
+          API_ORIGIN: ${{ inputs.api-origin }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          REQUIRE_COVERAGE: ${{ inputs.require-catalog-coverage }}
+        run: |
+          SCRIPTS=.harness-stash/kit/harness/scripts
+          node "$SCRIPTS/baynex-ui-sync.mjs" --dir "$RUNNER_TEMP/storybook-captures" --manifest "$MANIFEST_PATH" \
+            --only-new --mode oidc --api-origin "$API_ORIGIN"
+          ARGS=(--dir "$PACKAGE_ROOT/build/web" --screens-file "$SCREENS_FILE" --manifest "$MANIFEST_PATH"
+            --environment "$TARGET_ENVIRONMENT" --mode oidc --api-origin "$API_ORIGIN")
+          if [ "$REQUIRE_COVERAGE" = true ]; then ARGS+=(--require-catalog-coverage); fi
+          node "$SCRIPTS/baynex-storybook-sync.mjs" "${ARGS[@]}"

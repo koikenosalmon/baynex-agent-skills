@@ -11,8 +11,13 @@
     },
     {
       "path": ".github/workflows/feature-5pillars-sync.yml",
-      "sha256": "0b0474c99b5d357b47fa73f60d92bb4a270799f2c948b4de8ff44b72c5bee7db",
-      "bytes": 17912
+      "sha256": "aa50612452dfd0cb44e55918d32206037b1583df35d340b3f086d1cf61f0cda1",
+      "bytes": 15355
+    },
+    {
+      "path": ".github/workflows/storybook-gate.yml",
+      "sha256": "c1c7edbae39880f295bbedbb9e49bdc0ee47cc0e05852160b1f7c222cc7ec7fd",
+      "bytes": 6936
     },
     {
       "path": "harness/CLOUD_COST_STANDARD.md",
@@ -26,8 +31,8 @@
     },
     {
       "path": "harness/COMMON_HARNESS.md",
-      "sha256": "a95d82c386b83c179ba1d15cd7ee63df0ad2fd4a9d90bdff4ffe41fb6b6d855f",
-      "bytes": 7658
+      "sha256": "f1a55ef79d3218fab4aa228410a4a4a1e8c8a1b5d1aafc6653d5dc85fbf8e317",
+      "bytes": 8371
     },
     {
       "path": "harness/DECISIONS_PR_REVIEW_GUIDE.md",
@@ -50,11 +55,6 @@
       "bytes": 5803
     },
     {
-      "path": "harness/hooks/pre-commit",
-      "sha256": "e6058623c50cff355fd2e2b97ff4aa47824d7a4de82528df207a55f8e908071b",
-      "bytes": 407
-    },
-    {
       "path": "harness/MUTATION_TESTING_GUIDE.md",
       "sha256": "efa38e8cabef2640128cc3c4acc65bdcb139212c41ac4b7f00b4813aa611eec0",
       "bytes": 4445
@@ -71,8 +71,18 @@
     },
     {
       "path": "harness/README.md",
-      "sha256": "b91f5db1d8cbae8d050990e3258486c42fb4766e8716956d644324f4f3a5d080",
-      "bytes": 13612
+      "sha256": "d59858de019f58132b6c52454338bdf811b914849ff520b095278fd6fa6d9ca6",
+      "bytes": 14482
+    },
+    {
+      "path": "harness/STORYBOOK_GATE_GUIDE.md",
+      "sha256": "c014fad840eb3c86e6752b6852cccd661ab00fc5ab9d34007001d2d3229d0acb",
+      "bytes": 5834
+    },
+    {
+      "path": "harness/hooks/pre-commit",
+      "sha256": "e6058623c50cff355fd2e2b97ff4aa47824d7a4de82528df207a55f8e908071b",
+      "bytes": 407
     },
     {
       "path": "harness/scripts/architecture-scan.mjs",
@@ -91,23 +101,28 @@
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "627fe1315b2456092a5357e5e043cb103ea08f796eeb7943eb6b8a290529f753",
-      "bytes": 40777
+      "sha256": "9514e838af16bcfb4bedf3dacddfda6ac20e82a15f2859f1e2a08fb4cf91bb6b",
+      "bytes": 41803
     },
     {
       "path": "harness/scripts/baynex-storybook-sync.mjs",
-      "sha256": "666091870d527aefb68c4febe44c6c0637bf6d8d64edd5d68abd341257a2ee40",
-      "bytes": 18539
+      "sha256": "9144a80fd434b8aee925d70e999b831bb67bd1862dc0c640e5f227df9ab5032d",
+      "bytes": 23887
     },
     {
       "path": "harness/scripts/baynex-ui-sync.mjs",
-      "sha256": "5853bc5bd5712ab232270f65c992ee7dcbb15febce67612b97c83564a540b891",
-      "bytes": 9689
+      "sha256": "d87255c2ef28889778b6d24c05d759f8ea6ed1b7594231fb9c120ba1ccd14ae1",
+      "bytes": 10063
     },
     {
       "path": "harness/scripts/cf-issue-triage.mjs",
       "sha256": "c29c55b131cf97827c90a4541186e65cbb9f222f68a1982d79af0903bd00aa13",
       "bytes": 33677
+    },
+    {
+      "path": "harness/scripts/demo-video.mjs",
+      "sha256": "d7073fafc6b19fc68982a70d69d55e52ab5b0c091c33d52c039b7a1b3d674656",
+      "bytes": 16526
     },
     {
       "path": "harness/scripts/design-review-mcp.mjs",
@@ -136,8 +151,8 @@
     },
     {
       "path": "harness/scripts/feature-manifest.mjs",
-      "sha256": "58bcc33109fc5294ec8fa99238b0f713cce1e78791abbcd3d15e6e2eb498dd29",
-      "bytes": 17838
+      "sha256": "6355c6279cd52cb0e94355d478b58f1acf26ed7181cf018e4a294e233e94cd33",
+      "bytes": 18228
     },
     {
       "path": "harness/scripts/feature-sync-client.mjs",
@@ -158,6 +173,11 @@
       "path": "harness/scripts/mutation-loop.mjs",
       "sha256": "b6163304515c7414f0cdf19cc8d5fc922b998a2f2977df67f856d80b6e467ae2",
       "bytes": 9330
+    },
+    {
+      "path": "harness/scripts/narrate-video.mjs",
+      "sha256": "059d9d66e804c06a9a8dadc2d213c6425876ff706ee3253042693d7a42590607",
+      "bytes": 8782
     },
     {
       "path": "harness/scripts/ops-check.mjs",
@@ -190,14 +210,24 @@
       "bytes": 5669
     },
     {
+      "path": "harness/scripts/silent-host.mjs",
+      "sha256": "9b399baecf64a74a898fa967ff0a95ca1422a182f3e2160898c67c06c1ed57df",
+      "bytes": 3994
+    },
+    {
       "path": "harness/scripts/stash-run.mjs",
       "sha256": "d3aa4d85f53bc6af4d22fd4e59cc9c1c09acdfa6ebef72245742b9c975883e5f",
       "bytes": 34090
     },
     {
-      "path": "harness/skills/baynex-dev/agents/openai.yaml",
-      "sha256": "fe404da92d048d0b4414bdf61c38bba4bff8711b1ed860051ea0da1dc24de613",
-      "bytes": 293
+      "path": "harness/scripts/storybook-gate.mjs",
+      "sha256": "36c2539929355287731cb2e55504a6b0c00f35c3230f7b1b11c5accc9078c357",
+      "bytes": 17924
+    },
+    {
+      "path": "harness/scripts/storybook-verify.mjs",
+      "sha256": "1c60cb081dfb2022c573522d94c853273297fa71b90734d9e0ce8a98959da497",
+      "bytes": 14097
     },
     {
       "path": "harness/skills/baynex-dev/LICENSE-pstack.txt",
@@ -208,6 +238,21 @@
       "path": "harness/skills/baynex-dev/LICENSE-ui-ux-pro-max.txt",
       "sha256": "738f69dfa83db5c347c678fb9d90e560877059f0de93a327c39001bff92dc014",
       "bytes": 1075
+    },
+    {
+      "path": "harness/skills/baynex-dev/SKILL.md",
+      "sha256": "e3e0e48f826311090f40fe8efcc5f82401d2c6db34310eacb3bdd63d9965dbdb",
+      "bytes": 5191
+    },
+    {
+      "path": "harness/skills/baynex-dev/UPSTREAM.md",
+      "sha256": "e37a91a2077aa34f12308f027a50e017cc20aaa841c921daf49dc0bb22873e03",
+      "bytes": 4330
+    },
+    {
+      "path": "harness/skills/baynex-dev/agents/openai.yaml",
+      "sha256": "fe404da92d048d0b4414bdf61c38bba4bff8711b1ed860051ea0da1dc24de613",
+      "bytes": 293
     },
     {
       "path": "harness/skills/baynex-dev/playbooks/blast-radius.md",
@@ -221,8 +266,8 @@
     },
     {
       "path": "harness/skills/baynex-dev/playbooks/feature.md",
-      "sha256": "0202396b14db51e40dc46762876de6d3fa5f21dce2cf1a5cdd058ba74285fb03",
-      "bytes": 2954
+      "sha256": "83d5914616f69a6ce29e8c28e92c4902c808b56370dab4c4e55161f0e20b9b6f",
+      "bytes": 3441
     },
     {
       "path": "harness/skills/baynex-dev/playbooks/investigation.md",
@@ -258,11 +303,6 @@
       "path": "harness/skills/baynex-dev/references/principles.md",
       "sha256": "4e98bafe3a30a526d3e077c138393833508c7e88a573984e120c508e575ab692",
       "bytes": 6380
-    },
-    {
-      "path": "harness/skills/baynex-dev/SKILL.md",
-      "sha256": "e3e0e48f826311090f40fe8efcc5f82401d2c6db34310eacb3bdd63d9965dbdb",
-      "bytes": 5191
     },
     {
       "path": "harness/skills/baynex-dev/ui-review/data/app-interface.csv",
@@ -375,11 +415,6 @@
       "bytes": 5310
     },
     {
-      "path": "harness/skills/baynex-dev/UPSTREAM.md",
-      "sha256": "e37a91a2077aa34f12308f027a50e017cc20aaa841c921daf49dc0bb22873e03",
-      "bytes": 4330
-    },
-    {
       "path": "harness/templates/caller-decisions-e2e-security-review.yml",
       "sha256": "2853644829a50ea21ae5a1374942011e5004fd798e479bc6c055c8a5afae7798",
       "bytes": 11733
@@ -406,18 +441,23 @@
     },
     {
       "path": "harness/templates/caller-feature-5pillars-sync.yml",
-      "sha256": "8c2370cfe1ee4c285886e044cdc59fec15af94aae6cd68d47156bb7ff1fab3c4",
-      "bytes": 1845
+      "sha256": "80acf20088d26ebe5c58c0c07bf7483f83d0c9c1550941e7e9c89d876c1b4741",
+      "bytes": 1555
     },
     {
-      "path": "harness/templates/error-monitor/flutter/baynex_error_monitor.dart",
-      "sha256": "9bd459a25dd9755cc2466157f56b2d4314cb8d6f35a1ef4af3990a2904d10d1b",
-      "bytes": 14351
+      "path": "harness/templates/caller-storybook-gate.yml",
+      "sha256": "82626a8d0845a7c8108c07652afdcddcf560c0492e12bae277fc21e8d143a9fa",
+      "bytes": 1082
     },
     {
       "path": "harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md",
       "sha256": "78976bcbe327442b9a1479b10c96ce6cedf6e1f6b1a2ae629af27425d2d3a2c9",
       "bytes": 4423
+    },
+    {
+      "path": "harness/templates/error-monitor/flutter/baynex_error_monitor.dart",
+      "sha256": "9bd459a25dd9755cc2466157f56b2d4314cb8d6f35a1ef4af3990a2904d10d1b",
+      "bytes": 14351
     },
     {
       "path": "harness/templates/error-monitor/server/baynex-error-monitor.mjs",
@@ -490,6 +530,16 @@
       "bytes": 2829
     },
     {
+      "path": "harness/templates/storybook/flutter/baynex_story_contract.dart",
+      "sha256": "cf144e829ba8b6da2feb4412e5c073ef269536fb77e59ee254ddf71f02601e9b",
+      "bytes": 3069
+    },
+    {
+      "path": "harness/templates/storybook/storybook-screens.example.json",
+      "sha256": "f33ce788993443090454bbd34db0a4718af382c8f87749750f1ce86faeb85b18",
+      "bytes": 844
+    },
+    {
       "path": "harness/templates/ui-capture/flutter/bx_ui_capture.dart",
       "sha256": "b10c8ed25da1b5e9b5206525f27b77351f5b472e4ed0deaf8074c8c360726113",
       "bytes": 3319
@@ -498,6 +548,11 @@
       "path": "harness/templates/ui-capture/playwright/bx-ui-capture.mjs",
       "sha256": "137e4ce6044a50f2bbff94fc01fa72ba434583ca5e9a6d1122168f0eadd6dabb",
       "bytes": 2545
+    },
+    {
+      "path": "review-lint/README.md",
+      "sha256": "b3aa9b8878a9f78bfb3d6e5f18f609934214f1c9d2888a7659e0df2551bf2a3d",
+      "bytes": 502
     },
     {
       "path": "review-lint/bin/pr-review.mjs",
@@ -650,11 +705,6 @@
       "bytes": 685
     },
     {
-      "path": "review-lint/README.md",
-      "sha256": "b3aa9b8878a9f78bfb3d6e5f18f609934214f1c9d2888a7659e0df2551bf2a3d",
-      "bytes": 502
-    },
-    {
       "path": "review-lint/schemas/config.schema.json",
       "sha256": "1e1da68f7110bbfec9d2e3744b023e7dc33b6434b34544406e555359a6e5d280",
       "bytes": 3405
@@ -675,11 +725,6 @@
       "bytes": 1868
     },
     {
-      "path": "skills/baynex-dev/agents/openai.yaml",
-      "sha256": "fe404da92d048d0b4414bdf61c38bba4bff8711b1ed860051ea0da1dc24de613",
-      "bytes": 293
-    },
-    {
       "path": "skills/baynex-dev/LICENSE-pstack.txt",
       "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
       "bytes": 1067
@@ -688,6 +733,21 @@
       "path": "skills/baynex-dev/LICENSE-ui-ux-pro-max.txt",
       "sha256": "738f69dfa83db5c347c678fb9d90e560877059f0de93a327c39001bff92dc014",
       "bytes": 1075
+    },
+    {
+      "path": "skills/baynex-dev/SKILL.md",
+      "sha256": "e3e0e48f826311090f40fe8efcc5f82401d2c6db34310eacb3bdd63d9965dbdb",
+      "bytes": 5191
+    },
+    {
+      "path": "skills/baynex-dev/UPSTREAM.md",
+      "sha256": "e37a91a2077aa34f12308f027a50e017cc20aaa841c921daf49dc0bb22873e03",
+      "bytes": 4330
+    },
+    {
+      "path": "skills/baynex-dev/agents/openai.yaml",
+      "sha256": "fe404da92d048d0b4414bdf61c38bba4bff8711b1ed860051ea0da1dc24de613",
+      "bytes": 293
     },
     {
       "path": "skills/baynex-dev/playbooks/blast-radius.md",
@@ -701,8 +761,8 @@
     },
     {
       "path": "skills/baynex-dev/playbooks/feature.md",
-      "sha256": "0202396b14db51e40dc46762876de6d3fa5f21dce2cf1a5cdd058ba74285fb03",
-      "bytes": 2954
+      "sha256": "83d5914616f69a6ce29e8c28e92c4902c808b56370dab4c4e55161f0e20b9b6f",
+      "bytes": 3441
     },
     {
       "path": "skills/baynex-dev/playbooks/investigation.md",
@@ -738,11 +798,6 @@
       "path": "skills/baynex-dev/references/principles.md",
       "sha256": "4e98bafe3a30a526d3e077c138393833508c7e88a573984e120c508e575ab692",
       "bytes": 6380
-    },
-    {
-      "path": "skills/baynex-dev/SKILL.md",
-      "sha256": "e3e0e48f826311090f40fe8efcc5f82401d2c6db34310eacb3bdd63d9965dbdb",
-      "bytes": 5191
     },
     {
       "path": "skills/baynex-dev/ui-review/data/app-interface.csv",
@@ -853,11 +908,6 @@
       "path": "skills/baynex-dev/ui-review/scripts/search.py",
       "sha256": "f29f9299ac8c132fba77a5c4bf407a8b23d8c5d7e6c08e78bf9d9a3c3086f940",
       "bytes": 5310
-    },
-    {
-      "path": "skills/baynex-dev/UPSTREAM.md",
-      "sha256": "e37a91a2077aa34f12308f027a50e017cc20aaa841c921daf49dc0bb22873e03",
-      "bytes": 4330
     }
   ]
 }

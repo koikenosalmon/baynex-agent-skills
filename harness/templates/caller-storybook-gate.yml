@@ -1,0 +1,40 @@
+name: Storybook
+
+# Make `Storybook gate / Storybook` a required status check: a screen without a working Storybook must not merge.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storybook-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: Storybook gate
+    if: github.event_name == 'pull_request'
+    uses: koikenosalmon/baynex-agent-skills/.github/workflows/storybook-gate.yml@main
+    with:
+      kit-repository: koikenosalmon/baynex-agent-skills
+      kit-ref: main
+      flutter-version: "3.41.9"
+    secrets: inherit
+
+  publish:
+    name: Storybook publish
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      id-token: write
+    uses: koikenosalmon/baynex-agent-skills/.github/workflows/storybook-gate.yml@main
+    with:
+      publish: true
+      kit-repository: koikenosalmon/baynex-agent-skills
+      kit-ref: main
+      flutter-version: "3.41.9"
+    secrets: inherit
