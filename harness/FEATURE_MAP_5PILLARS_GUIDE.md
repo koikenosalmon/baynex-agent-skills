@@ -40,8 +40,28 @@ node .baynex/harness/scripts/baynex-explainer-sync.mjs plan
 node .baynex/harness/scripts/baynex-explainer-sync.mjs render --tts edge-tts --publish
 ```
 
+## 仕様ルールとテストの紐付け
+
+機能ごとの「仕様ごとのテスト担保状況」は、次の3点がそろって初めて0%以外になります。テストが何件合格していても、紐付けがなければ担保とは数えません。
+
+1. **仕様ルールを実装のそばに書く。** `scripts/extract-spec-rules.mjs` が決定的に抽出し、`feature-manifest.mjs sync --spec-index` で登録します。分類は必須で、書式の誤り・未知の機能・IDの重複があると失敗します。
+   ```js
+   // @baynex-spec auth-access functional auth.pairing-once: ペアリングのコードは一度しか使えない
+   // @baynex-spec auth-access non_functional auth.token-expiry: トークンは10分で失効する
+   ```
+2. **検証しているテストの直前に、ルールのIDを書く。** テスト名が文字列リテラルのケースと `group` / `describe` に対応します。ファイルの先頭に書くと、そのファイルの全ケースが対象になります。実際に検証しているケースだけに付けてください。
+   ```js
+   // @baynex-rule:auth.pairing-once
+   test('使用済みのコードは拒否する', () => {});
+   ```
+3. **CIでテストを実行して取り込む。** 再利用ワークフローに `spec-index-path`、`test-command`、`test-report-path` を渡します。依存パッケージが必要なら `setup-command`（例: `npm ci`）も渡します。
+
+取り込み結果（合格・失敗・紐付けの件数）は、ワークフローの要約と出力に残ります。失敗があるとき、または仕様ルールがあるのに紐付けが0件のときは警告になります。`fail-on-test-failure` と `fail-on-missing-rule-links` を `true` にすると、取り込みを終えたあとで実行を失敗にします。
+
+同期スクリプトは、既定で `kit-repository` の `kit-ref` を使います。`.baynex/harness/scripts` に置いた複製は更新されないまま古くなるため、使う場合だけ `harness-source: local` を指定します。
+
 ## 認証・安全性
 
 - **GitHub Actions（推奨）**: `permissions: { id-token: write }` による短命 OIDC JWT をエンドポイント別 audience（`https://api.baynex.jp/ci/v1/<endpoint>`）で自動発行します。長期シークレット不要です。
 - **ローカル / 補助同期**: `BAYNEX_WORK_EXEC_TOKEN` と `BAYNEX_MCP_URL` を指定すると Work-Exec MCP へ自動フォールバックします（仕様書隔離契約を維持）。
-- **音声合成の切り替え**: 既定は無料の `edge-tts`。`--tts gemini-tts`（`GEMINI_API_KEY` + `.harness-stash/tts-cache/` SHA-256 キャッシュ）や `--tts local-oss`（`BAYNEX_LOCAL_TTS_CMD`）へ即切替できます。
+- **音声合成の切り替え**: 既定は無料の `edge-tts`。`--tts local-oss`（`BAYNEX_LOCAL_TTS_CMD`）または `--tts silent`（CIスモーク用）へ切替できます。従量課金の `gemini-tts` は Item #656 で廃止済みです。

@@ -11,8 +11,8 @@
     },
     {
       "path": ".github/workflows/feature-5pillars-sync.yml",
-      "sha256": "6037d2aa6c8ac1bd925f96de7263b18e8624a6e1ba159d49ba0ceeed885ab1b0",
-      "bytes": 8383
+      "sha256": "c97ef62a886f9dad21ad36185b7b35232b8e597067e3d17625fbafd101a26a79",
+      "bytes": 17689
     },
     {
       "path": "harness/CLOUD_COST_STANDARD.md",
@@ -46,8 +46,8 @@
     },
     {
       "path": "harness/FEATURE_MAP_5PILLARS_GUIDE.md",
-      "sha256": "8d315471cad230af77863375a1def3549345d598708ff8feb3163554a4fc96e7",
-      "bytes": 3693
+      "sha256": "cfc20192dcc1112fe399a63d17919fdea29fe49ad4c5df9bfa7bee4b0902d37e",
+      "bytes": 5803
     },
     {
       "path": "harness/hooks/pre-commit",
@@ -75,19 +75,29 @@
       "bytes": 13612
     },
     {
+      "path": "harness/scripts/architecture-scan.mjs",
+      "sha256": "3857f721f0bdb22756ff47e802f41f7a0ce3dafd3955c54c584885a41f39ba02",
+      "bytes": 63882
+    },
+    {
       "path": "harness/scripts/baynex-e2e-sync.mjs",
-      "sha256": "1564f325aa530ed7ae01b0349f6c1b30a19b5c4813eff95771156bf8b0c72460",
-      "bytes": 16792
+      "sha256": "c82d32850cb2df976e5f3c3abf7b809e455cd0a9222abe529f5a9d976b9191f8",
+      "bytes": 20459
     },
     {
       "path": "harness/scripts/baynex-explainer-sync.mjs",
-      "sha256": "00f24e5cdab5aef1b71cc4f017ed613b8b1b148b1ec07d6a9f366f109c6a1257",
-      "bytes": 30117
+      "sha256": "1b9e19ca67259f46c6fcc82396e4ab722f3de00efc5c58eb87820b2ee3107594",
+      "bytes": 33721
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "bb01f7787e5c9a8fbaa72d75a4b00b57f3f10e720e59ef82cb0de69901d52238",
-      "bytes": 40391
+      "sha256": "627fe1315b2456092a5357e5e043cb103ea08f796eeb7943eb6b8a290529f753",
+      "bytes": 40777
+    },
+    {
+      "path": "harness/scripts/baynex-storybook-sync.mjs",
+      "sha256": "666091870d527aefb68c4febe44c6c0637bf6d8d64edd5d68abd341257a2ee40",
+      "bytes": 18539
     },
     {
       "path": "harness/scripts/baynex-ui-sync.mjs",
@@ -115,14 +125,24 @@
       "bytes": 11200
     },
     {
+      "path": "harness/scripts/explainer-copy-guard.mjs",
+      "sha256": "37f60989d1a878315f244d9b63d0a67b2cc2c8191482a5ca7919bddf2637d973",
+      "bytes": 10960
+    },
+    {
+      "path": "harness/scripts/extract-spec-rules.mjs",
+      "sha256": "5473429defb4029d94ed3d10a924cd0e31b215add47c3d64a96ed344972c2df9",
+      "bytes": 7235
+    },
+    {
       "path": "harness/scripts/feature-manifest.mjs",
-      "sha256": "30912e894cdd315fcf010257fdf2eebd8f1526023bb04a262ee12b4a3d1a52c2",
-      "bytes": 16226
+      "sha256": "58bcc33109fc5294ec8fa99238b0f713cce1e78791abbcd3d15e6e2eb498dd29",
+      "bytes": 17838
     },
     {
       "path": "harness/scripts/feature-sync-client.mjs",
-      "sha256": "48ae02eaf1ad15679d374e44a30e280bc21cfbc96fcfab67848ef4d3941c07dc",
-      "bytes": 12178
+      "sha256": "4608a8601745a29429da3e91971fb3551c936020785c996c7eb436c1f10e1059",
+      "bytes": 13658
     },
     {
       "path": "harness/scripts/format-pr-review-comment.mjs",
@@ -156,8 +176,8 @@
     },
     {
       "path": "harness/scripts/report-test-results.mjs",
-      "sha256": "5658af5500dc1d51b2a24889b5e8148de87e849f46f543ea67a69594ae65e1c7",
-      "bytes": 19772
+      "sha256": "aad929d0eb18162a2d65a82c6d24504c4f8d7c69704c30e4c3c9ef18053a568f",
+      "bytes": 26966
     },
     {
       "path": "harness/scripts/safe-outputs-validator.mjs",
@@ -386,8 +406,8 @@
     },
     {
       "path": "harness/templates/caller-feature-5pillars-sync.yml",
-      "sha256": "069d6ced7c408ed2258e49d4ba6bd6cb3406fa2f770fe2c4a6a567e46d67b112",
-      "bytes": 896
+      "sha256": "8c2370cfe1ee4c285886e044cdc59fec15af94aae6cd68d47156bb7ff1fab3c4",
+      "bytes": 1845
     },
     {
       "path": "harness/templates/error-monitor/flutter/baynex_error_monitor.dart",

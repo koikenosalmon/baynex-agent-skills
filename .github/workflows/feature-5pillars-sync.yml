@@ -28,6 +28,31 @@ on:
         required: false
         type: string
         default: "main"
+      harness-source:
+        description: Where sync scripts come from. kit = kit-repository@kit-ref, local = .baynex/harness/scripts vendored in the caller
+        required: false
+        type: string
+        default: "kit"
+      fetch-depth:
+        description: Commits to fetch for the caller repository (2 lets test-command diff HEAD~1, 0 fetches everything)
+        required: false
+        type: number
+        default: 2
+      setup-command:
+        description: Optional shell command run once before spec-index-command and test-command (for example npm ci)
+        required: false
+        type: string
+        default: ""
+      spec-index-command:
+        description: Optional shell command writing spec-index-path. Defaults to extracting @baynex-spec annotations when spec-index-path is set
+        required: false
+        type: string
+        default: ""
+      spec-index-path:
+        description: Optional spec index JSON (specIndexItems) synced together with the manifest
+        required: false
+        type: string
+        default: ""
       run-manifest:
         description: Validate and sync .baynex/spec-manifest.json v2
         required: false
@@ -63,6 +88,16 @@ on:
         required: false
         type: string
         default: "delta"
+      fail-on-test-failure:
+        description: Fail the run after results are ingested when any test failed or test-command exited non-zero
+        required: false
+        type: boolean
+        default: false
+      fail-on-missing-rule-links:
+        description: Fail the run after results are ingested when spec rules exist but no test is linked to any of them
+        required: false
+        type: boolean
+        default: false
       ui-capture-command:
         description: Optional headless command (Flutter test / Playwright) outputting PNGs to ui-capture-dir
         required: false
@@ -98,11 +133,55 @@ on:
         required: false
         type: string
         default: "edge-tts"
+      storybook-build-command:
+        description: Optional shell command to build interactive Flutter/Storybook Web bundle
+        required: false
+        type: string
+        default: ""
+      storybook-dir:
+        description: Optional built Storybook Web directory to publish via GitHub OIDC
+        required: false
+        type: string
+        default: ""
+      storybook-screens-file:
+        description: Path to screenId/stateId/storyId mapping JSON
+        required: false
+        type: string
+        default: ".baynex/storybook-screens.json"
+      storybook-kind:
+        description: Interactive Storybook bundle kind (flutter-web|storybook-web)
+        required: false
+        type: string
+        default: "flutter-web"
+      storybook-repository-id:
+        description: Optional repositoryId override for ui_implementation_builds
+        required: false
+        type: string
+        default: ""
+      storybook-environment:
+        description: Target environment head (prod|dev)
+        required: false
+        type: string
+        default: "prod"
       node-version:
         description: Node.js version
         required: false
         type: string
         default: "22"
+
+    outputs:
+      tests-passed:
+        description: Passed test cases ingested by this run
+        value: ${{ jobs.sync-5pillars.outputs.tests-passed }}
+      tests-failed:
+        description: Failed test cases ingested by this run
+        value: ${{ jobs.sync-5pillars.outputs.tests-failed }}
+      rule-links-written:
+        description: Spec rule to test links written by this run
+        value: ${{ jobs.sync-5pillars.outputs.rule-links-written }}
+      spec-rules-count:
+        description: Active spec rules of the project
+        value: ${{ jobs.sync-5pillars.outputs.spec-rules-count }}
 
 permissions:
   contents: read
@@ -112,9 +191,16 @@ jobs:
   sync-5pillars:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      tests-passed: ${{ steps.tests.outputs.passed }}
+      tests-failed: ${{ steps.tests.outputs.failed }}
+      rule-links-written: ${{ steps.tests.outputs.rule-links-written }}
+      spec-rules-count: ${{ steps.tests.outputs.spec-rules-count }}
     steps:
       - name: Checkout consumer repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.fetch-depth }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -124,8 +210,11 @@ jobs:
       - name: Resolve harness scripts (local or kit checkout)
         id: harness
         shell: bash
+        env:
+          HARNESS_SOURCE: ${{ inputs.harness-source }}
         run: |
-          if [ -f ".baynex/harness/scripts/feature-manifest.mjs" ]; then
+          # Vendored copies go stale without any signal, so they are used only when asked for.
+          if [ "$HARNESS_SOURCE" = "local" ] && [ -f ".baynex/harness/scripts/feature-manifest.mjs" ]; then
             echo "scripts_dir=.baynex/harness/scripts" >> "$GITHUB_OUTPUT"
             echo "need_kit=false" >> "$GITHUB_OUTPUT"
           else
@@ -141,12 +230,21 @@ jobs:
           ref: ${{ inputs.kit-ref }}
           path: .harness-stash/kit
 
+      - name: 0. Prepare the caller repository
+        if: inputs.setup-command != ''
+        shell: bash
+        env:
+          BAYNEX_SETUP_COMMAND: ${{ inputs.setup-command }}
+        run: bash -eo pipefail -c "$BAYNEX_SETUP_COMMAND"
+
       - name: 1. Validate & sync Feature Manifest v2
         if: inputs.run-manifest
         shell: bash
         env:
           BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
           BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
+          BAYNEX_SPEC_INDEX_COMMAND: ${{ inputs.spec-index-command }}
+          BAYNEX_SPEC_INDEX_PATH: ${{ inputs.spec-index-path }}
         run: |
           SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
           if [ ! -f "${{ inputs.manifest-path }}" ]; then
@@ -154,8 +252,18 @@ jobs:
             exit 0
           fi
           node "$SCRIPTS/feature-manifest.mjs" validate --manifest "${{ inputs.manifest-path }}"
+          SPEC_ARGS=()
+          if [ -n "$BAYNEX_SPEC_INDEX_PATH" ]; then
+            if [ -n "$BAYNEX_SPEC_INDEX_COMMAND" ]; then
+              bash -eo pipefail -c "$BAYNEX_SPEC_INDEX_COMMAND"
+            else
+              node "$SCRIPTS/extract-spec-rules.mjs" --manifest "${{ inputs.manifest-path }}" --out "$BAYNEX_SPEC_INDEX_PATH"
+            fi
+            SPEC_ARGS+=(--spec-index "$BAYNEX_SPEC_INDEX_PATH")
+          fi
           node "$SCRIPTS/feature-manifest.mjs" sync \
             --manifest "${{ inputs.manifest-path }}" \
+            "${SPEC_ARGS[@]}" \
             --mode oidc \
             --api-origin "${{ inputs.api-origin }}"
 
@@ -179,6 +287,7 @@ jobs:
             --api-origin "${{ inputs.api-origin }}"
 
       - name: 3. Run tests & ingest differential Test Assurance shards
+        id: tests
         if: inputs.test-report-path != ''
         shell: bash
         env:
@@ -187,19 +296,25 @@ jobs:
           BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
         run: |
           SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
+          # A failing test run must still be ingested; its exit code is judged in the last step.
+          COMMAND_EXIT=0
           if [ -n "$BAYNEX_TEST_COMMAND" ]; then
-            bash -eo pipefail -c "$BAYNEX_TEST_COMMAND" || true
+            bash -eo pipefail -c "$BAYNEX_TEST_COMMAND" || COMMAND_EXIT=$?
           fi
-          if [ -f "${{ inputs.test-report-path }}" ]; then
-            node "$SCRIPTS/report-test-results.mjs" \
-              --input "${{ inputs.test-report-path }}" \
-              --format "${{ inputs.test-format }}" \
-              --manifest "${{ inputs.manifest-path }}" \
-              --surface "${{ inputs.test-surface }}" \
-              --sync-mode "${{ inputs.test-sync-mode }}" \
-              --mode oidc \
-              --api-origin "${{ inputs.api-origin }}"
+          echo "command-exit=$COMMAND_EXIT" >> "$GITHUB_OUTPUT"
+          if [ ! -f "${{ inputs.test-report-path }}" ]; then
+            echo "::error title=test_report_missing::${{ inputs.test-report-path }} was not created (test-command exit $COMMAND_EXIT)"
+            exit 1
           fi
+          node "$SCRIPTS/report-test-results.mjs" \
+            --input "${{ inputs.test-report-path }}" \
+            --format "${{ inputs.test-format }}" \
+            --manifest "${{ inputs.manifest-path }}" \
+            --surface "${{ inputs.test-surface }}" \
+            --sync-mode "${{ inputs.test-sync-mode }}" \
+            --mode oidc \
+            --api-origin "${{ inputs.api-origin }}" \
+            --github-report
 
       - name: 4. Install Linux rendering tools for 9:16 Major Explainers
         if: inputs.run-explainers
@@ -275,3 +390,62 @@ jobs:
             exit 1
           fi
           node "$SCAN_SCRIPT" --sync --auth oidc --api-origin "${{ inputs.api-origin }}"
+
+      - name: 7. Build & publish interactive Storybook via GitHub OIDC
+        if: inputs.storybook-dir != ''
+        shell: bash
+        env:
+          BAYNEX_STORYBOOK_BUILD_COMMAND: ${{ inputs.storybook-build-command }}
+          BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
+          BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
+        run: |
+          SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
+          if [ -n "$BAYNEX_STORYBOOK_BUILD_COMMAND" ]; then
+            bash -eo pipefail -c "$BAYNEX_STORYBOOK_BUILD_COMMAND"
+          fi
+          if [ ! -f "${{ inputs.storybook-screens-file }}" ]; then
+            echo "Storybook screens file not found at ${{ inputs.storybook-screens-file }}; skipping publish."
+            exit 0
+          fi
+          ARGS=(
+            --dir "${{ inputs.storybook-dir }}"
+            --screens-file "${{ inputs.storybook-screens-file }}"
+            --manifest "${{ inputs.manifest-path }}"
+            --kind "${{ inputs.storybook-kind }}"
+            --environment "${{ inputs.storybook-environment }}"
+            --mode oidc
+            --api-origin "${{ inputs.api-origin }}"
+          )
+          if [ -n "${{ inputs.project-id }}" ]; then
+            ARGS+=(--project-id "${{ inputs.project-id }}")
+          fi
+          if [ -n "${{ inputs.storybook-repository-id }}" ]; then
+            ARGS+=(--repository-id "${{ inputs.storybook-repository-id }}")
+          fi
+          node "$SCRIPTS/baynex-storybook-sync.mjs" "${ARGS[@]}"
+
+      - name: 8. Judge ingested test results
+        if: always() && steps.tests.outputs.command-exit != ''
+        shell: bash
+        env:
+          COMMAND_EXIT: ${{ steps.tests.outputs.command-exit }}
+          FAILED: ${{ steps.tests.outputs.failed }}
+          FINDINGS: ${{ steps.tests.outputs.findings }}
+          FAIL_ON_TESTS: ${{ inputs.fail-on-test-failure }}
+          FAIL_ON_LINKS: ${{ inputs.fail-on-missing-rule-links }}
+        run: |
+          STATUS=0
+          if [ "$COMMAND_EXIT" != "0" ] || [ "${FAILED:-0}" != "0" ]; then
+            LEVEL=warning
+            if [ "$FAIL_ON_TESTS" = "true" ]; then LEVEL=error; STATUS=1; fi
+            echo "::$LEVEL title=test_failures::failed=${FAILED:-unknown} test-command exit=$COMMAND_EXIT"
+          fi
+          case ",$FINDINGS," in
+            *,rule_links_missing,*)
+              if [ "$FAIL_ON_LINKS" = "true" ]; then
+                echo "::error title=rule_links_missing::Spec rules exist but no test is linked to any of them"
+                STATUS=1
+              fi
+              ;;
+          esac
+          exit "$STATUS"

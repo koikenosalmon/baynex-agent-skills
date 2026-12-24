@@ -6,7 +6,9 @@
 // `POST /api/ci/v1/e2e-videos/prepare` -> signed PUT -> `complete` (or MCP).
 
 import { spawnSync } from 'node:child_process';
-import { mkdir, readFile } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import {
   DEFAULT_API_ORIGIN,
@@ -187,10 +189,60 @@ export function parseE2eMarkers(logText, { videoDurationSec = null, defaultSurfa
   return scenarios;
 }
 
+/**
+ * Extracts a single aspect-preserving representative PNG frame using `ffmpeg`.
+ * Falls back to `seekSec=0` if the requested offset yields no output (e.g. short clips),
+ * and returns `null` safely if `ffmpeg` is missing or fails.
+ */
+export function generateVideoThumbnail(inputPath, outputDir, {
+  seekSec = 1,
+  maxWidth = 540,
+  maxHeight = 960,
+  timeoutMs = 30_000,
+  spawnImpl = spawnSync,
+  fileExists = existsSync,
+  fileSize = (p) => statSync(p).size,
+  warn = (msg) => process.stderr.write(`${msg}\n`),
+} = {}) {
+  const stem = basename(inputPath).replace(/\.[^.]+$/, '');
+  const outThumb = join(outputDir, `${stem}.thumb.png`);
+  const scaleFilter = `scale=${maxWidth}:${maxHeight}:force_original_aspect_ratio=decrease`;
+  const normalizedSeek = Number.isFinite(Number(seekSec)) && Number(seekSec) > 0
+    ? Number(Number(seekSec).toFixed(2))
+    : 0;
+
+  // Try fast keyframe seek first, then accurate post-input seek (needed for
+  // keyframe-sparse iOS Simulator H.264 recordings where pre-input -ss can exit
+  // 0 with an empty output), then frame 0 as a final fallback.
+  const attempts = normalizedSeek > 0
+    ? [
+      ['-y', '-ss', String(normalizedSeek), '-i', inputPath, '-frames:v', '1', '-update', '1', '-vf', scaleFilter, outThumb],
+      ['-y', '-i', inputPath, '-ss', String(normalizedSeek), '-frames:v', '1', '-update', '1', '-vf', scaleFilter, outThumb],
+      ['-y', '-i', inputPath, '-frames:v', '1', '-update', '1', '-vf', scaleFilter, outThumb],
+    ]
+    : [
+      ['-y', '-i', inputPath, '-frames:v', '1', '-update', '1', '-vf', scaleFilter, outThumb],
+    ];
+
+  let lastDetail = '';
+  for (const args of attempts) {
+    const res = spawnImpl('ffmpeg', args, { encoding: 'utf8', timeout: timeoutMs });
+    if (res?.error?.code === 'ENOENT') {
+      warn(JSON.stringify({ ok: false, warning: 'ffmpeg_not_found_thumbnail_skipped' }));
+      return null;
+    }
+    if (res?.status === 0 && fileExists(outThumb) && fileSize(outThumb) > 0) {
+      return outThumb;
+    }
+    lastDetail = String(res?.stderr || res?.error?.message || `exit_${res?.status ?? 'unknown'}`).slice(-240);
+  }
+  warn(JSON.stringify({ ok: false, warning: 'thumbnail_generation_failed', detail: lastDetail }));
+  return null;
+}
+
 export function transcodeMobileMp4(inputPath, outputDir) {
   const stem = basename(inputPath).replace(/\.[^.]+$/, '');
   const outMp4 = join(outputDir, `${stem}.mobile.mp4`);
-  const outThumb = join(outputDir, `${stem}.thumb.png`);
 
   const enc = spawnSync('ffmpeg', [
     '-y',
@@ -206,13 +258,7 @@ export function transcodeMobileMp4(inputPath, outputDir) {
     throw new Error(`ffmpeg_transcode_failed:${(enc.stderr || '').slice(-400)}`);
   }
 
-  const th = spawnSync('ffmpeg', [
-    '-y',
-    '-i', outMp4,
-    '-ss', '00:00:01',
-    '-vframes', '1',
-    outThumb,
-  ], { encoding: 'utf8', timeout: 30_000 });
+  const outThumb = generateVideoThumbnail(outMp4, outputDir, { seekSec: 1 });
 
   const probe = spawnSync('ffprobe', [
     '-v', 'error',
@@ -224,7 +270,7 @@ export function transcodeMobileMp4(inputPath, outputDir) {
 
   return {
     videoPath: outMp4,
-    thumbnailPath: th.status === 0 ? outThumb : null,
+    thumbnailPath: outThumb,
     durationSec,
   };
 }
@@ -232,6 +278,8 @@ export function transcodeMobileMp4(inputPath, outputDir) {
 export async function uploadE2eVideo({
   videoPath,
   thumbnailPath = null,
+  thumbnailSeekSec = null,
+  autoThumbnail = true,
   scenarioKey,
   title,
   description = '',
@@ -270,101 +318,134 @@ export async function uploadE2eVideo({
   let activeVideoPath = resolve(repoRoot, videoPath);
   let activeThumbPath = thumbnailPath ? resolve(repoRoot, thumbnailPath) : null;
   let activeDuration = Number(durationSec || 0);
+  let tempThumbDir = null;
 
-  if (transcode && !dryRun) {
-    const outDir = resolve(repoRoot, '.harness-stash/e2e-transcoded');
-    await mkdir(outDir, { recursive: true });
-    const res = transcodeMobileMp4(activeVideoPath, outDir);
-    activeVideoPath = res.videoPath;
-    if (!activeThumbPath && res.thumbnailPath) activeThumbPath = res.thumbnailPath;
-    if (res.durationSec > 0) activeDuration = res.durationSec;
-  }
+  try {
+    if (transcode && !dryRun) {
+      const outDir = resolve(repoRoot, '.harness-stash/e2e-transcoded');
+      await mkdir(outDir, { recursive: true });
+      const res = transcodeMobileMp4(activeVideoPath, outDir);
+      activeVideoPath = res.videoPath;
+      if (!activeThumbPath && res.thumbnailPath) activeThumbPath = res.thumbnailPath;
+      if (res.durationSec > 0) activeDuration = res.durationSec;
+    }
 
-  const videoBytes = await readFile(activeVideoPath);
-  const videoSha = sha256Hex(videoBytes);
-  const mediaType = activeVideoPath.endsWith('.webm') ? 'video/webm' : 'video/mp4';
+    const videoBytes = await readFile(activeVideoPath);
+    const videoSha = sha256Hex(videoBytes);
+    const mediaType = activeVideoPath.endsWith('.webm') ? 'video/webm' : 'video/mp4';
 
-  let thumbBytes = null;
-  if (activeThumbPath) {
-    thumbBytes = await readFile(activeThumbPath).catch(() => null);
-  }
+    if (!dryRun && !activeThumbPath && autoThumbnail) {
+      tempThumbDir = await mkdtemp(join(tmpdir(), 'bx-e2e-thumb-'));
+      const preferredSeek = thumbnailSeekSec != null && Number.isFinite(Number(thumbnailSeekSec))
+        ? Number(thumbnailSeekSec)
+        : (activeDuration > 0 ? Math.min(1, activeDuration / 2) : 1);
+      const generated = generateVideoThumbnail(activeVideoPath, tempThumbDir, { seekSec: preferredSeek });
+      if (generated) {
+        const st = await stat(generated).catch(() => null);
+        if (st && st.size > 0) activeThumbPath = generated;
+      }
+    }
 
-  const preparePayload = {
-    projectId: resolvedProjectId || 'dry-run-project',
-    scenarioKey,
-    title: title || scenarioKey,
-    description,
-    appSurface,
-    primaryStateKind: normalizeStateKind(primaryStateKind),
-    mediaType,
-    byteSize: videoBytes.byteLength,
-    sha256: videoSha,
-    durationSec: activeDuration,
-    ...(resolvedSha ? { commitSha: resolvedSha } : {}),
-    ...(releaseVersion ? { releaseVersion } : {}),
-    hasThumbnail: Boolean(thumbBytes),
-    featureLinks,
-  };
+    let thumbBytes = null;
+    if (activeThumbPath) {
+      const rawThumb = await readFile(activeThumbPath).catch(() => null);
+      if (rawThumb && rawThumb.byteLength > 0) thumbBytes = rawThumb;
+    }
 
-  if (dryRun) {
-    return { ok: true, dryRun: true, preparePayload };
-  }
+    const preparePayload = {
+      projectId: resolvedProjectId || 'dry-run-project',
+      scenarioKey,
+      title: title || scenarioKey,
+      description,
+      appSurface,
+      primaryStateKind: normalizeStateKind(primaryStateKind),
+      mediaType,
+      byteSize: videoBytes.byteLength,
+      sha256: videoSha,
+      durationSec: activeDuration,
+      ...(resolvedSha ? { commitSha: resolvedSha } : {}),
+      ...(releaseVersion ? { releaseVersion } : {}),
+      hasThumbnail: Boolean(thumbBytes),
+      featureLinks,
+    };
 
-  const auth = await resolveAuthContext({ mode: authMode, apiOrigin, mcpUrl, envFile, env, fetchImpl });
+    if (dryRun) {
+      return { ok: true, dryRun: true, preparePayload };
+    }
 
-  const prepared = auth.mode === 'oidc'
-    ? await postCiJson('/api/ci/v1/e2e-videos/prepare', preparePayload, auth, {
-      idempotencyKey: `e2e-prep-${resolvedProjectId}-${scenarioKey}-${videoSha.slice(0, 12)}`,
-      fetchImpl,
-    })
-    : await callWorkExecMcp('manage_feature_explainers', {
-      action: 'prepare_e2e_video',
-      ...preparePayload,
-    }, auth, { fetchImpl });
+    const auth = await resolveAuthContext({ mode: authMode, apiOrigin, mcpUrl, envFile, env, fetchImpl });
 
-  if (prepared.duplicate) {
+    const prepared = auth.mode === 'oidc'
+      ? await postCiJson('/api/ci/v1/e2e-videos/prepare', preparePayload, auth, {
+        idempotencyKey: `e2e-prep-${resolvedProjectId}-${scenarioKey}-${videoSha.slice(0, 12)}`,
+        fetchImpl,
+      })
+      : await callWorkExecMcp('manage_feature_explainers', {
+        action: 'prepare_e2e_video',
+        ...preparePayload,
+      }, auth, { fetchImpl });
+
+    if (prepared.duplicate) {
+      let thumbnailUploaded = false;
+      if (prepared.thumbnailUploadNeeded && thumbBytes && prepared?.upload?.thumbnailUrl) {
+        await putSignedBinary(prepared.upload.thumbnailUrl, thumbBytes, {
+          contentType: 'image/png',
+          auth,
+          fetchImpl,
+        });
+        thumbnailUploaded = true;
+      }
+      return {
+        ok: true,
+        transport: auth.mode,
+        duplicate: true,
+        thumbnailUploaded,
+        videoId: prepared.videoId,
+        featureLinksCount: featureLinks.length,
+      };
+    }
+
+    const contentUrl = prepared?.upload?.contentUrl;
+    if (!contentUrl) {
+      throw new Error(`e2e_prepare_missing_upload_url:${JSON.stringify(prepared)}`);
+    }
+    await putSignedBinary(contentUrl, videoBytes, { contentType: mediaType, auth, fetchImpl });
+
+    let thumbnailUploaded = false;
+    if (thumbBytes && prepared?.upload?.thumbnailUrl) {
+      await putSignedBinary(prepared.upload.thumbnailUrl, thumbBytes, {
+        contentType: 'image/png',
+        auth,
+        fetchImpl,
+      });
+      thumbnailUploaded = true;
+    }
+
+    const completed = auth.mode === 'oidc'
+      ? await postCiJson('/api/ci/v1/e2e-videos/complete', {
+        projectId: resolvedProjectId,
+        videoId: prepared.videoId,
+      }, auth, { fetchImpl })
+      : await callWorkExecMcp('manage_feature_explainers', {
+        action: 'complete_e2e_video',
+        projectId: resolvedProjectId,
+        videoId: prepared.videoId,
+      }, auth, { fetchImpl });
+
     return {
       ok: true,
       transport: auth.mode,
-      duplicate: true,
+      duplicate: false,
+      thumbnailUploaded,
       videoId: prepared.videoId,
       featureLinksCount: featureLinks.length,
+      completed,
     };
+  } finally {
+    if (tempThumbDir) {
+      await rm(tempThumbDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
-
-  const contentUrl = prepared?.upload?.contentUrl;
-  if (!contentUrl) {
-    throw new Error(`e2e_prepare_missing_upload_url:${JSON.stringify(prepared)}`);
-  }
-  await putSignedBinary(contentUrl, videoBytes, { contentType: mediaType, auth, fetchImpl });
-
-  if (thumbBytes && prepared?.upload?.thumbnailUrl) {
-    await putSignedBinary(prepared.upload.thumbnailUrl, thumbBytes, {
-      contentType: 'image/png',
-      auth,
-      fetchImpl,
-    });
-  }
-
-  const completed = auth.mode === 'oidc'
-    ? await postCiJson('/api/ci/v1/e2e-videos/complete', {
-      projectId: resolvedProjectId,
-      videoId: prepared.videoId,
-    }, auth, { fetchImpl })
-    : await callWorkExecMcp('manage_feature_explainers', {
-      action: 'complete_e2e_video',
-      projectId: resolvedProjectId,
-      videoId: prepared.videoId,
-    }, auth, { fetchImpl });
-
-  return {
-    ok: true,
-    transport: auth.mode,
-    duplicate: false,
-    videoId: prepared.videoId,
-    featureLinksCount: featureLinks.length,
-    completed,
-  };
 }
 
 function parseCli(argv) {

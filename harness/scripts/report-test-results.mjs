@@ -5,13 +5,14 @@
 // globs + `@baynex-feature:<key>` 1-line inline tags, and ingests compact shards to
 // `POST /api/ci/v1/test-assurance/ingest` (or Work-Exec MCP `ingest_test_assurance`).
 
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
 import {
   DEFAULT_API_ORIGIN,
   DEFAULT_MANIFEST_PATH,
   callWorkExecMcp,
   extractInlineFeatureTags,
+  extractInlineRuleTags,
   getGitHeadSha,
   isCliEntrypoint,
   normalizePosixPath,
@@ -44,9 +45,27 @@ function normalizeStatus(raw) {
 function inferTestLayer(suiteFile, runnerKind, fallbackLayer = 'unit') {
   const lower = String(suiteFile || '').toLowerCase();
   if (/e2e|integration_test|playwright|journey/.test(lower)) return 'e2e';
-  if (/integration|contract|api/.test(lower)) return 'integration';
-  if (runnerKind === 'flutter' && /widget|screen|ui_test|page_test/.test(lower)) return 'widget';
+  if (/[-_/.]api(?:[-_./]|$)|endpoint|route[-_.]/.test(lower)) return 'api';
+  if (/integration|contract/.test(lower)) return 'integration';
+  if (runnerKind === 'flutter' && /widget|screen|ui_test|page_test|sheet_test|dialog_test|panel_test|accordion_test|card_test|flows_test|inbox_.*_test/.test(lower)) {
+    return 'widget';
+  }
   return VALID_LAYERS.has(fallbackLayer) ? fallbackLayer : 'unit';
+}
+
+function unbundleFlutterCase(suiteFile, rawCaseName) {
+  const cleanSuite = normalizePosixPath(suiteFile);
+  if (!/(?:^|\/)\.bundle\/bundle_\d+_test\.dart$|_bundle_\d+_test\.dart$/i.test(cleanSuite)) {
+    return { suiteFile: cleanSuite, caseName: rawCaseName };
+  }
+  const m = /^((?:(?:apps|packages)\/[^/\s]+\/)?test\/\S+_test\.dart)\s+([\s\S]+)$/.exec(String(rawCaseName || ''));
+  if (!m) return { suiteFile: cleanSuite, caseName: rawCaseName };
+  const appPrefixMatch = /^((?:apps|packages)\/[^/]+\/)/.exec(cleanSuite);
+  const prefix = appPrefixMatch && !m[1].startsWith(appPrefixMatch[1]) ? appPrefixMatch[1] : '';
+  return {
+    suiteFile: normalizePosixPath(`${prefix}${m[1]}`),
+    caseName: m[2].trim(),
+  };
 }
 
 /**
@@ -87,7 +106,9 @@ export function parseFlutterMachineJson(text, { repoRoot = process.cwd() } = {})
     } else if (ev.type === 'testDone' && ev.testID !== undefined) {
       const info = testsById.get(ev.testID);
       if (!info || info.hidden || ev.hidden) continue;
-      const suiteFile = suitesById.get(info.suiteID) || `flutter-suite-${info.suiteID ?? 0}`;
+      const rawSuiteFile = suitesById.get(info.suiteID) || `flutter-suite-${info.suiteID ?? 0}`;
+      const unbundled = unbundleFlutterCase(rawSuiteFile, info.name);
+      const suiteFile = unbundled.suiteFile;
       const durationMs = Math.max(0, Math.round(Number(ev.time || 0) - info.startTime));
       const status = ev.skipped || info.skipped
         ? 'skipped'
@@ -95,7 +116,7 @@ export function parseFlutterMachineJson(text, { repoRoot = process.cwd() } = {})
       const error = status === 'failed' ? (errorsByTestId.get(ev.testID) || 'test_failed') : undefined;
       if (!casesBySuite.has(suiteFile)) casesBySuite.set(suiteFile, []);
       casesBySuite.get(suiteFile).push({
-        name: info.name,
+        name: unbundled.caseName,
         status,
         durationMs,
         ...(error ? { error } : {}),
@@ -311,6 +332,51 @@ export function autoDetectAndParse(text, { format = 'auto', repoRoot = process.c
   return parseNodeTestOutput(trimmed, { repoRoot });
 }
 
+const CASE_CALL_RE = /^(?:await\s+)?(?:\w+\.)?(test|it|testWidgets|group|describe)(?:\.\w+)*\(\s*(?:r?(['"`])((?:\\.|(?!\2).)*)\2)?/;
+
+/**
+ * Splits `@baynex-rule:` tags by scope. A tag in the comment directly above a test case or group
+ * proves the rule with that case only; every other tag applies to the whole file. Tags above a
+ * case whose name is not a plain string literal are returned as `unresolved` instead of being
+ * widened to the whole file, which would claim evidence that does not exist.
+ */
+export function extractScopedRuleTags(sourceText) {
+  const lines = String(sourceText || '').split(/\r?\n/);
+  const fileLines = [];
+  const scoped = [];
+  const unresolved = new Set();
+  let pending = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (/^(?:\/\/|\/\*|\*|#)/.test(line)) {
+      pending.push(line);
+      continue;
+    }
+    const ruleIds = pending.length > 0 ? extractInlineRuleTags(pending.join('\n')) : [];
+    // Formatters move a long case name to the line after `test(`.
+    const call = CASE_CALL_RE.exec(/\($/.test(line) ? `${line}${(lines[i + 1] || '').trim()}` : line);
+    if (ruleIds.length > 0 && call) {
+      if (call[3] && !(call[2] === '`' && call[3].includes('${'))) {
+        scoped.push({ name: call[3].replace(/\\(.)/g, '$1'), group: /^(?:group|describe)$/.test(call[1]), ruleIds });
+      } else {
+        ruleIds.forEach((id) => unresolved.add(id));
+      }
+    } else {
+      fileLines.push(...pending);
+    }
+    pending = [];
+    fileLines.push(line);
+  }
+  fileLines.push(...pending);
+  return { fileRuleIds: extractInlineRuleTags(fileLines.join('\n')), scoped, unresolved: [...unresolved] };
+}
+
+function scopedTagMatches(tag, caseName) {
+  // Flutter and Vitest report `<group> <case>`; Node reports the bare case name.
+  if (tag.group) return caseName.startsWith(`${tag.name} `) || caseName.includes(` ${tag.name} `);
+  return caseName === tag.name || caseName.endsWith(` ${tag.name}`);
+}
+
 export async function attributeSuites({
   suites,
   manifest = null,
@@ -326,8 +392,26 @@ export async function attributeSuites({
       sourceText = await readFile(resolve(repoRoot, s.suiteFile), 'utf8').catch(() => '');
     }
     const caseInlineTags = [];
+    const { fileRuleIds, scoped, unresolved } = extractScopedRuleTags(sourceText);
+    const matchedTags = new Set();
+    const enrichedCases = [];
     for (const c of s.cases || []) {
       for (const tag of extractInlineFeatureTags(c.name || '')) caseInlineTags.push(tag);
+      const caseRuleIds = extractInlineRuleTags(c.name || '');
+      for (const tag of scoped) {
+        if (!scopedTagMatches(tag, String(c.name || ''))) continue;
+        matchedTags.add(tag);
+        caseRuleIds.push(...tag.ruleIds);
+      }
+      if (caseRuleIds.length > 0) {
+        enrichedCases.push({
+          ...c,
+          ruleIds: [...new Set([...(Array.isArray(c.ruleIds) ? c.ruleIds : []), ...caseRuleIds])],
+          evidenceRef: c.evidenceRef || `@baynex-rule:${caseRuleIds[0]}`,
+        });
+      } else {
+        enrichedCases.push(c);
+      }
     }
     const resolvedKeys = manifest
       ? resolveFeatureKeys(manifest, {
@@ -337,7 +421,7 @@ export async function attributeSuites({
       })
       : [...new Set([...extractInlineFeatureTags(sourceText), ...caseInlineTags])];
 
-    const cases = Array.isArray(s.cases) ? s.cases : [];
+    const cases = enrichedCases;
     const passedCount = cases.filter((c) => c.status === 'passed').length;
     const failedCount = cases.filter((c) => c.status === 'failed').length;
     const skippedCount = cases.filter((c) => c.status === 'skipped').length;
@@ -347,6 +431,11 @@ export async function attributeSuites({
       ? testLayer
       : inferTestLayer(s.suiteFile, runnerKind);
 
+    const unresolvedRuleTags = [...new Set([
+      ...unresolved,
+      ...scoped.filter((tag) => !matchedTags.has(tag)).flatMap((tag) => tag.ruleIds),
+    ])];
+
     enriched.push({
       suiteKey: s.suiteKey || s.suiteFile,
       suiteFile: s.suiteFile,
@@ -354,6 +443,8 @@ export async function attributeSuites({
       testLayer: layer,
       appSurface: appSurface || 'default',
       featureKeys: resolvedKeys,
+      ...(fileRuleIds.length > 0 ? { ruleIds: fileRuleIds } : {}),
+      ...(unresolvedRuleTags.length > 0 ? { unresolvedRuleTags } : {}),
       totalCount: cases.length,
       passedCount,
       failedCount,
@@ -467,6 +558,7 @@ export async function reportTestResults({
     mappedSuites: suites.filter((s) => s.featureKeys.length > 0).length,
     unmappedSuites: suites.filter((s) => s.featureKeys.length === 0).length,
     shardCount: shards.length,
+    unresolvedRuleTags: suites.flatMap((s) => (s.unresolvedRuleTags || []).map((id) => `${s.suiteFile}:${id}`)),
   };
 
   if (dryRun) {
@@ -491,12 +583,75 @@ export async function reportTestResults({
       responses.push(resp);
     }
   }
+  const last = responses.at(-1) || {};
+  Object.assign(summary, {
+    ruleLinksWritten: responses.reduce((acc, r) => acc + Number(r?.ruleLinksWritten || 0), 0),
+    // null when the server predates these fields: unknown must not look like zero.
+    ruleLinksTotal: Number.isInteger(last.ruleLinksTotal) ? last.ruleLinksTotal : null,
+    specRulesCount: Number.isInteger(last.specRulesCount) ? last.specRulesCount : null,
+  });
   return { ok: true, transport: auth.mode, summary, responses };
+}
+
+/** Findings that must stay visible even though ingesting the results succeeded. */
+export function assessTestSync(summary) {
+  const findings = [];
+  if (summary.totalCases === 0) {
+    findings.push({ code: 'no_test_cases', message: 'テスト結果が0件です。テストが実行されていない可能性があります。' });
+  }
+  if (summary.failedCases > 0) {
+    findings.push({ code: 'test_failures', message: `失敗したテストが${summary.failedCases}件あります。` });
+  }
+  if (summary.specRulesCount > 0 && (summary.ruleLinksTotal ?? summary.ruleLinksWritten) === 0) {
+    findings.push({
+      code: 'rule_links_missing',
+      message: `仕様ルールが${summary.specRulesCount}件ありますが、テストとの紐付けが0件です。テストに @baynex-rule: を付けてください。`,
+    });
+  }
+  if (summary.unresolvedRuleTags?.length > 0) {
+    findings.push({
+      code: 'rule_tags_unresolved',
+      message: `実行結果のテスト名と一致しない @baynex-rule: があります: ${summary.unresolvedRuleTags.slice(0, 10).join(', ')}`,
+    });
+  }
+  return findings;
+}
+
+export async function writeGithubReport(summary, { env = process.env, log = console.log } = {}) {
+  const findings = assessTestSync(summary);
+  for (const f of findings) log(`::warning title=${f.code}::${f.message}`);
+  const shown = (value) => (value === null || value === undefined ? '不明' : value);
+  if (env.GITHUB_OUTPUT) {
+    await appendFile(env.GITHUB_OUTPUT, [
+      `total=${summary.totalCases}`,
+      `passed=${summary.passedCases}`,
+      `failed=${summary.failedCases}`,
+      `skipped=${summary.skippedCases}`,
+      `rule-links-written=${summary.ruleLinksWritten ?? 0}`,
+      `rule-links-total=${summary.ruleLinksTotal ?? ''}`,
+      `spec-rules-count=${summary.specRulesCount ?? ''}`,
+      `findings=${findings.map((f) => f.code).join(',')}`,
+      '',
+    ].join('\n'));
+  }
+  if (env.GITHUB_STEP_SUMMARY) {
+    await appendFile(env.GITHUB_STEP_SUMMARY, [
+      '### テスト結果の同期',
+      '',
+      '| 合格 | 失敗 | スキップ | 仕様ルール | 今回の紐付け | 紐付けの合計 |',
+      '| ---: | ---: | ---: | ---: | ---: | ---: |',
+      `| ${summary.passedCases} | ${summary.failedCases} | ${summary.skippedCases} | ${shown(summary.specRulesCount)} | ${summary.ruleLinksWritten ?? 0} | ${shown(summary.ruleLinksTotal)} |`,
+      '',
+      ...findings.map((f) => `- ${f.message}`),
+      '',
+    ].join('\n'));
+  }
+  return findings;
 }
 
 function parseCli(argv) {
   const opts = {};
-  const flags = new Set(['dry-run', 'json']);
+  const flags = new Set(['dry-run', 'json', 'github-report']);
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i];
     if (!tok.startsWith('--')) throw new Error(`unexpected_arg:${tok}`);
@@ -516,7 +671,7 @@ async function main(argv) {
   if (!argv.length || argv.includes('--help') || argv.includes('-h')) {
     console.log([
       'Usage:',
-      '  report-test-results --input <report-file> [--format auto|flutter|vitest|junit|node] [--manifest .baynex/spec-manifest.json] [--project-id <id>] [--commit-sha <sha>] [--surface <surface>] [--layer unit|widget|integration|api|e2e] [--sync-mode delta|full_sync] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--dry-run] [--json]',
+      '  report-test-results --input <report-file> [--format auto|flutter|vitest|junit|node] [--manifest .baynex/spec-manifest.json] [--project-id <id>] [--commit-sha <sha>] [--surface <surface>] [--layer unit|widget|integration|api|e2e] [--sync-mode delta|full_sync] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--github-report] [--dry-run] [--json]',
     ].join('\n'));
     return;
   }
@@ -539,6 +694,7 @@ async function main(argv) {
     dryRun: Boolean(opts['dry-run']),
   });
   console.log(JSON.stringify(result, null, 2));
+  if (opts['github-report']) await writeGithubReport(result.summary);
 }
 
 if (isCliEntrypoint(import.meta.url)) {
