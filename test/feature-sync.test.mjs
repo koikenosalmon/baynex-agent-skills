@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const script = (name) => fileURLToPath(new URL(`../harness/scripts/${name}`, import.meta.url));
+const path = (url) => fileURLToPath(new URL(url, import.meta.url));
+const extractSpecRules = path('../harness/scripts/extract-spec-rules.mjs');
+const featureManifest = path('../harness/scripts/feature-manifest.mjs');
+const reportTestResults = path('../harness/scripts/report-test-results.mjs');
 
 test('the distributed scripts extract classified rules and link tagged tests to them', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'feature-sync-'));
@@ -23,21 +26,21 @@ test('the distributed scripts extract classified rules and link tagged tests to 
     'test/login.test.mjs': "// @baynex-rule:login.email\ntest('signs in', () => {});\ntest('other', () => {});\n",
     'report.ndjson': ['signs in', 'other'].map((name) => JSON.stringify({ file: 'test/login.test.mjs', name, status: 'passed' })).join('\n'),
   };
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(join(dir, path, '..'), { recursive: true });
-    await writeFile(join(dir, path), text);
+  for (const [file, text] of Object.entries(files)) {
+    await mkdir(join(dir, file, '..'), { recursive: true });
+    await writeFile(join(dir, file), text);
   }
   const run = (cmd, ...args) => execFileSync(cmd, args, { cwd: dir, encoding: 'utf8' });
   run('git', 'init', '-q');
   run('git', 'add', '-A');
 
-  run(process.execPath, script('extract-spec-rules.mjs'), '--out', 'spec-index.json');
+  run(process.execPath, extractSpecRules, '--out', 'spec-index.json');
   const index = JSON.parse(await readFile(join(dir, 'spec-index.json'), 'utf8'));
   assert.deepEqual(index.specIndexItems[0].ruleItems.map((r) => [r.ruleId, r.requirementCategory]), [['login.email', 'functional']]);
-  const sync = JSON.parse(run(process.execPath, script('feature-manifest.mjs'), 'sync', '--spec-index', 'spec-index.json', '--dry-run'));
+  const sync = JSON.parse(run(process.execPath, featureManifest, 'sync', '--spec-index', 'spec-index.json', '--dry-run'));
   assert.equal(sync.payloadSummary.specRulesCount, 1);
 
-  const report = JSON.parse(run(process.execPath, script('report-test-results.mjs'), '--input', 'report.ndjson', '--format', 'node', '--dry-run'));
+  const report = JSON.parse(run(process.execPath, reportTestResults, '--input', 'report.ndjson', '--format', 'node', '--dry-run'));
   assert.deepEqual(report.shards[0].suites[0].cases.map((c) => c.ruleIds || []), [['login.email'], []]);
 });
 
