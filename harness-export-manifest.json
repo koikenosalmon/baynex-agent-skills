@@ -226,8 +226,8 @@
     },
     {
       "path": "harness/scripts/storybook-verify.mjs",
-      "sha256": "1c60cb081dfb2022c573522d94c853273297fa71b90734d9e0ce8a98959da497",
-      "bytes": 14097
+      "sha256": "5124cd4f37f0abe52526c0f8dea7433d19dc7c5f47ffc7804c197b201a8fcce3",
+      "bytes": 14499
     },
     {
       "path": "harness/skills/baynex-dev/LICENSE-pstack.txt",

@@ -98,6 +98,15 @@ const visibleArea = (box, viewport) => {
   return width >= 8 && height >= 8 ? { x, y, width, height } : null;
 };
 
+/** Flutter rebuilds the story root when a font arrives, so one measurement can catch it without a size. */
+async function storyArea(page, root, viewport, timeoutMs) {
+  for (const deadline = Date.now() + timeoutMs; ;) {
+    const area = visibleArea(await root.boundingBox({ timeout: 1000 }).catch(() => null), viewport);
+    if (area || Date.now() >= deadline) return area;
+    await page.waitForTimeout(200);
+  }
+}
+
 async function settledScreenshot(page, clip) {
   let previous = await page.screenshot({ clip });
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -173,7 +182,7 @@ async function verifyScreen({ browser, origin, bundle, screen, timeoutMs, captur
       const root = page.locator(ROOT).first();
       await root.waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {});
       await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-      const clip = visibleArea(await root.boundingBox({ timeout: 1000 }).catch(() => null), viewport);
+      const clip = await storyArea(page, root, viewport, Math.min(timeoutMs, 10_000));
       if (!clip) fail('blank_screen', 'ストーリーの表示領域がありません');
       else {
         const helper = await browser.newPage();
