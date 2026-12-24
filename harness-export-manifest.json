@@ -11,8 +11,8 @@
     },
     {
       "path": ".github/workflows/feature-5pillars-sync.yml",
-      "sha256": "c97ef62a886f9dad21ad36185b7b35232b8e597067e3d17625fbafd101a26a79",
-      "bytes": 17689
+      "sha256": "0b0474c99b5d357b47fa73f60d92bb4a270799f2c948b4de8ff44b72c5bee7db",
+      "bytes": 17912
     },
     {
       "path": "harness/CLOUD_COST_STANDARD.md",

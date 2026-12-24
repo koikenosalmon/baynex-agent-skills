@@ -38,6 +38,11 @@ on:
         required: false
         type: number
         default: 2
+      runner:
+        description: Runner label for the sync job (for example ubuntu-24.04 when a tool does not support the latest image)
+        required: false
+        type: string
+        default: "ubuntu-latest"
       setup-command:
         description: Optional shell command run once before spec-index-command and test-command (for example npm ci)
         required: false
@@ -189,7 +194,7 @@ permissions:
 
 jobs:
   sync-5pillars:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 25
     outputs:
       tests-passed: ${{ steps.tests.outputs.passed }}
