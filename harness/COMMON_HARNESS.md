@@ -14,6 +14,7 @@
 | 共通の緩いコード基準・検証方針 | [CODE_STANDARDS_COMMON.md](CODE_STANDARDS_COMMON.md) |
 | 開発・運用自動化の全体青写真と 5 領域標準契約（Migrate/Seed/Observe/Secure/Release） | [OPS_AUTOMATION_BLUEPRINT.md](OPS_AUTOMATION_BLUEPRINT.md) / [OPERATIONS_STANDARD.md](OPERATIONS_STANDARD.md) |
 | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | [CLOUD_COST_STANDARD.md](CLOUD_COST_STANDARD.md) |
+| 画面の追加・変更（触れる Storybook の作成・動作確認が必須。CI が未登録・白画面・操作不能を止める） | [STORYBOOK_GATE_GUIDE.md](STORYBOOK_GATE_GUIDE.md) |
 | 高速ミューテーションテスト導入・AI 改善ループ（`@mizchi/mutator` + Vitest 5） | [MUTATION_TESTING_GUIDE.md](MUTATION_TESTING_GUIDE.md) / [skills/baynex-dev/playbooks/mutation-test-loop.md](skills/baynex-dev/playbooks/mutation-test-loop.md) |
 | プロジェクト固有 ID・制約・ビルド/テスト/配備手順 | リポジトリルートの `AGENTS.md`（管理ブロック外） |
 
@@ -51,3 +52,4 @@
 3. **管理資料の MCP 専用境界（Baynex 連携プロジェクト）**: 仕様書・DB/API カタログ・保証/テストカタログ・HTML UI 定義・ワイヤーフレームの AI 書込は認可済み Baynex MCP writer のみで行い、ブラウザ・REST・直接 DB・ローカルファイルで代用しない。1 監査元=1 書込、失敗時ゼロ書込、更新後は正規 MCP readback を必須とする。
 4. **最小検証の誠実な報告**: 変更範囲の focused test と最小品質ゲート（`quality-gate`）を実測し、未実行の検査を合格扱いしない。
 5. **デザイン提示前の判断AIレビュー必須**: PR 前・モックアップ提案・画面スクショ共有を含め、デザイン案や画面をオーナーへ提示する前は必ず判断AIデザインレビュー（MCP `review_design` または `node .baynex/harness/scripts/design-review.mjs`）を実行し、`blockingIssues` と強い AI感を解消して合格（`readyForOwner: true`）してから提示する（好みの差の `nonBlockingSuggestions` は任意対応）。
+6. **UI 変更の完了報告は動作確認動画つき**: 完成した画面の操作を `node .baynex/harness/scripts/demo-video.mjs share` で録画・添付してから完了を報告する。Baynex サーバーが PR の変更ファイルを見て、動画のない UI 変更の完了報告を `demo_video_required` で止める。画面の変更がない作業は対象外で、判定できない場合だけ `demo-video.mjs report` で `changedFiles` か `demoVideoExemption` を付けて理由を示す。

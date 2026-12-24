@@ -24,7 +24,11 @@
  *     [--mode auto|oidc|token] \
  *     [--ticket-id chg-...] \
  *     [--concurrency 4] \
+ *     [--require-catalog-coverage] \
  *     [--dry-run]
+ *
+ * --require-catalog-coverage fails the run (after publishing) while any screen
+ * registered in the Baynex UI catalog still has no touchable Storybook.
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
@@ -138,10 +142,97 @@ async function walkFiles(rootDir, currentDir = rootDir, out = [], skipPatterns =
   return out;
 }
 
-function rewriteIndexBaseHref(bytes) {
-  const text = bytes.toString('utf8');
-  const rewritten = text.replace(/<base\s+href="\/"\s*\/?>/i, '<base href="./">');
-  return Buffer.from(rewritten, 'utf8');
+const OPAQUE_ORIGIN_SHIM_MARKER = 'data-baynex-opaque-origin-shim';
+const OPAQUE_ORIGIN_SHIM_SCRIPT = `<script ${OPAQUE_ORIGIN_SHIM_MARKER}>(function(){
+  try { void navigator.serviceWorker; } catch (_) {
+    try {
+      Object.defineProperty(navigator, "serviceWorker", {
+        value: {
+          register: function(){ return Promise.reject(new DOMException("Disabled in opaque origin", "SecurityError")); },
+          getRegistration: function(){ return Promise.resolve(undefined); },
+          getRegistrations: function(){ return Promise.resolve([]); },
+          ready: new Promise(function(){}),
+          addEventListener: function(){},
+          removeEventListener: function(){},
+        },
+        configurable: true,
+      });
+    } catch (__) {}
+  }
+  function makeMemoryStorage() {
+    var map = Object.create(null);
+    return {
+      getItem: function(k){ return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null; },
+      setItem: function(k, v){ map[String(k)] = String(v); },
+      removeItem: function(k){ delete map[String(k)]; },
+      clear: function(){ map = Object.create(null); },
+      key: function(i){ var keys = Object.keys(map); return i >= 0 && i < keys.length ? keys[i] : null; },
+      get length(){ return Object.keys(map).length; },
+    };
+  }
+  ["localStorage", "sessionStorage"].forEach(function(name){
+    try { void window[name]; } catch (_) {
+      try { Object.defineProperty(window, name, { value: makeMemoryStorage(), configurable: true }); } catch (__) {}
+    }
+  });
+  try {
+    if (typeof history !== "undefined") {
+      if (typeof history.pushState === "function") {
+        var origPush = history.pushState.bind(history);
+        history.pushState = function(){ try { return origPush.apply(history, arguments); } catch (_) {} };
+      }
+      if (typeof history.replaceState === "function") {
+        var origReplace = history.replaceState.bind(history);
+        history.replaceState = function(){ try { return origReplace.apply(history, arguments); } catch (_) {} };
+      }
+    }
+  } catch (_) {}
+})();</script>`;
+
+export function prepareFlutterWebIndexHtml(bytes) {
+  let text = bytes.toString('utf8');
+  text = text.replace(/<base\s+href="\/"\s*\/?>/i, '<base href="./">');
+  if (!text.includes(OPAQUE_ORIGIN_SHIM_MARKER)) {
+    if (/<head(?:\s[^>]*)?>/i.test(text)) {
+      text = text.replace(/<head(?:\s[^>]*)?>/i, (match) => `${match}\n  ${OPAQUE_ORIGIN_SHIM_SCRIPT}`);
+    } else {
+      text = `${OPAQUE_ORIGIN_SHIM_SCRIPT}\n${text}`;
+    }
+  }
+  return Buffer.from(text, 'utf8');
+}
+
+export function patchFlutterBootstrapJs(bytes) {
+  let text = bytes.toString('utf8');
+  // 1. Force local CanvasKit so sandboxed opaque-origin frames never depend on CDN.
+  text = text.replace(
+    /(_flutter\.buildConfig\s*=\s*)(\{[^\n;]*\})(\s*;)/,
+    (match, prefix, jsonText, suffix) => {
+      try {
+        const parsed = JSON.parse(jsonText);
+        if (parsed && typeof parsed === 'object' && !parsed.useLocalCanvasKit) {
+          parsed.useLocalCanvasKit = true;
+          return `${prefix}${JSON.stringify(parsed)}${suffix}`;
+        }
+      } catch { /* Leave unchanged if format is unexpected. */ }
+      return match;
+    },
+  );
+  // 2. Strip deprecated serviceWorkerSettings block so Flutter never attempts
+  //    to touch navigator.serviceWorker in sandboxed opaque-origin previews.
+  text = text.replace(
+    /(\b_flutter\.loader\.load\s*\(\s*\{)([\s\S]*?)(\}\s*\)\s*;)/,
+    (match, open, body, close) => {
+      const stripped = body
+        .replace(/serviceWorkerSettings\s*:\s*\{[^{}]*\}\s*,?/g, '')
+        .replace(/,\s*(?=\S)/g, (m) => m)
+        .replace(/^\s*,\s*/, '')
+        .replace(/,\s*$/, '')
+        .trim();
+      return `${open}${stripped ? `\n  ${stripped}\n` : ''}${close}`;
+    },
+  );
+  return Buffer.from(text, 'utf8');
 }
 
 export async function loadScreensConfig(screensFile) {
@@ -161,9 +252,14 @@ export async function loadScreensConfig(screensFile) {
       stateId,
       storyId,
       ...(viewport ? { viewport } : {}),
+      // Read by storybook-gate.mjs only; never part of the published manifest.
+      ...(entry.title ? { title: String(entry.title) } : {}),
+      ...(entry.appSurface ? { appSurface: String(entry.appSurface) } : {}),
+      ...(Array.isArray(entry.sources) ? { sources: entry.sources.map(String) } : {}),
     };
   });
   return {
+    gate: config.gate || null,
     screens,
     projectId: config.projectId || null,
     repositoryId: config.repositoryId || null,
@@ -206,7 +302,9 @@ export async function collectStorybookBundle({
     const mediaType = mediaTypeForPath(normalizedPath);
     let bytes = await readFile(item.full);
     if (kind === 'flutter-web' && normalizedPath === entry) {
-      bytes = rewriteIndexBaseHref(bytes);
+      bytes = prepareFlutterWebIndexHtml(bytes);
+    } else if (kind === 'flutter-web' && normalizedPath === 'flutter_bootstrap.js') {
+      bytes = patchFlutterBootstrapJs(bytes);
     }
     const size = bytes.byteLength;
     if (size > MAX_FILE_BYTES) throw new Error(`storybook_file_too_large:${normalizedPath}`);
@@ -231,7 +329,7 @@ export async function collectStorybookBundle({
     entry,
     storyUrl: resolvedStoryUrl,
     viewports,
-    screens,
+    screens: screens.map(({ screenId, stateId, storyId, viewport }) => ({ screenId, stateId, storyId, ...(viewport ? { viewport } : {}) })),
     components: [],
   };
 
@@ -392,6 +490,10 @@ function parseArgs(argv) {
       args.dryRun = true;
       continue;
     }
+    if (flag === '--require-catalog-coverage') {
+      args.requireCatalogCoverage = true;
+      continue;
+    }
     const next = argv[i + 1];
     if (!next || next.startsWith('--')) throw new Error(`missing_value_for_${flag}`);
     switch (flag) {
@@ -416,6 +518,15 @@ function parseArgs(argv) {
     i += 1;
   }
   return args;
+}
+
+/** Reason to fail after publishing, or null. An answer without coverage is a failure: it proves nothing. */
+export function catalogCoverageProblem(coverage) {
+  if (!coverage || !Number.isInteger(coverage.registered) || !Number.isInteger(coverage.missingCount)) return 'catalog_coverage_unavailable';
+  if (coverage.registered === 0) return 'catalog_has_no_screens';
+  if (coverage.missingCount === 0) return null;
+  const keys = (coverage.missing || []).map((screen) => screen.screenKey);
+  return `storybook_catalog_incomplete:${coverage.missingCount}/${coverage.registered}:${keys.join(',')}`;
 }
 
 async function readManifestDefaults(manifestPath) {
@@ -501,8 +612,11 @@ async function main() {
     skippedCount: result.skippedCount,
     totalBytes: bundle.totalBytes,
     screens: bundle.manifest.screens.length,
+    catalogCoverage: result.committed.catalogCoverage ?? null,
     servePath: `/ui-implementations/r/${encodeURIComponent(repositoryId)}/${bundle.revision}/${entry}`,
   }, null, 2));
+  const problem = args.requireCatalogCoverage ? catalogCoverageProblem(result.committed.catalogCoverage) : null;
+  if (problem) throw new Error(problem);
 }
 
 if (isCliEntrypoint(import.meta.url)) {

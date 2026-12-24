@@ -121,6 +121,7 @@ export async function syncUiCaptures({
   mcpUrl = '',
   envFile = '',
   dryRun = false,
+  onlyNew = false,
   fetchImpl = globalThis.fetch,
   env = process.env,
 } = {}) {
@@ -186,12 +187,16 @@ export async function syncUiCaptures({
     (preflightRes?.results || []).map((r) => [r.screenKey, Boolean(r.uploadNeeded)]),
   );
 
+  // A registered screen keeps the screenshot it has; a Storybook capture only fills in screens the catalog lacks.
+  const registeredKeys = new Set((preflightRes?.results || []).filter((r) => r.screenId).map((r) => r.screenKey));
+
   let uploadedCount = 0;
   let skippedCount = 0;
   const uploads = [];
 
   for (const c of captures) {
-    const needed = neededByKey.has(c.screenKey) ? neededByKey.get(c.screenKey) : true;
+    const needed = onlyNew && registeredKeys.has(c.screenKey) ? false
+      : neededByKey.has(c.screenKey) ? neededByKey.get(c.screenKey) : true;
     if (!needed) {
       skippedCount += 1;
       continue;
@@ -236,7 +241,7 @@ export async function syncUiCaptures({
 
 function parseCli(argv) {
   const opts = {};
-  const flags = new Set(['dry-run', 'notify-push', 'json']);
+  const flags = new Set(['dry-run', 'notify-push', 'only-new', 'json']);
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i];
     if (!tok.startsWith('--')) throw new Error(`unexpected_arg:${tok}`);
@@ -256,7 +261,7 @@ async function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log([
       'Usage:',
-      '  baynex-ui-sync [--dir .harness-stash/ui-captures] [--manifest .baynex/spec-manifest.json] [--project-id <id>] [--commit-sha <sha>] [--surface <surface>] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--notify-push] [--dry-run] [--json]',
+      '  baynex-ui-sync [--dir .harness-stash/ui-captures] [--manifest .baynex/spec-manifest.json] [--project-id <id>] [--commit-sha <sha>] [--surface <surface>] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--notify-push] [--only-new] [--dry-run] [--json]',
     ].join('\n'));
     return;
   }
@@ -273,6 +278,7 @@ async function main(argv) {
     apiOrigin: opts['api-origin'] || DEFAULT_API_ORIGIN,
     mcpUrl: opts['mcp-url'] || '',
     envFile: opts['env-file'] || '',
+    onlyNew: Boolean(opts['only-new']),
     dryRun: Boolean(opts['dry-run']),
   });
   console.log(JSON.stringify(result, null, 2));

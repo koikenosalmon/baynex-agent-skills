@@ -38,9 +38,5 @@ jobs:
       test-sync-mode: "full_sync"
       run-explainers: ${{ inputs.run-explainers || false }}
       explainer-major: ${{ inputs.explainer-major || '' }}
-      # Optional: auto-publish interactive Storybook mocks (Flutter Web or Storybook Web) via GitHub OIDC
-      # storybook-build-command: "cd apps/mobile && flutter pub get && flutter build web -t lib/storybook_main.dart --release"
-      # storybook-dir: "apps/mobile/build/web"
-      # storybook-screens-file: ".baynex/storybook-screens.json"
-      # storybook-kind: "flutter-web"
+      # Interactive Storybook screens are checked and published by caller-storybook-gate.yml
     secrets: inherit

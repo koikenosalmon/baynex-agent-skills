@@ -138,36 +138,6 @@ on:
         required: false
         type: string
         default: "edge-tts"
-      storybook-build-command:
-        description: Optional shell command to build interactive Flutter/Storybook Web bundle
-        required: false
-        type: string
-        default: ""
-      storybook-dir:
-        description: Optional built Storybook Web directory to publish via GitHub OIDC
-        required: false
-        type: string
-        default: ""
-      storybook-screens-file:
-        description: Path to screenId/stateId/storyId mapping JSON
-        required: false
-        type: string
-        default: ".baynex/storybook-screens.json"
-      storybook-kind:
-        description: Interactive Storybook bundle kind (flutter-web|storybook-web)
-        required: false
-        type: string
-        default: "flutter-web"
-      storybook-repository-id:
-        description: Optional repositoryId override for ui_implementation_builds
-        required: false
-        type: string
-        default: ""
-      storybook-environment:
-        description: Target environment head (prod|dev)
-        required: false
-        type: string
-        default: "prod"
       node-version:
         description: Node.js version
         required: false
@@ -396,40 +366,7 @@ jobs:
           fi
           node "$SCAN_SCRIPT" --sync --auth oidc --api-origin "${{ inputs.api-origin }}"
 
-      - name: 7. Build & publish interactive Storybook via GitHub OIDC
-        if: inputs.storybook-dir != ''
-        shell: bash
-        env:
-          BAYNEX_STORYBOOK_BUILD_COMMAND: ${{ inputs.storybook-build-command }}
-          BAYNEX_API_ORIGIN: ${{ inputs.api-origin }}
-          BAYNEX_PROJECT_ID: ${{ inputs.project-id }}
-        run: |
-          SCRIPTS="${{ steps.harness.outputs.scripts_dir }}"
-          if [ -n "$BAYNEX_STORYBOOK_BUILD_COMMAND" ]; then
-            bash -eo pipefail -c "$BAYNEX_STORYBOOK_BUILD_COMMAND"
-          fi
-          if [ ! -f "${{ inputs.storybook-screens-file }}" ]; then
-            echo "Storybook screens file not found at ${{ inputs.storybook-screens-file }}; skipping publish."
-            exit 0
-          fi
-          ARGS=(
-            --dir "${{ inputs.storybook-dir }}"
-            --screens-file "${{ inputs.storybook-screens-file }}"
-            --manifest "${{ inputs.manifest-path }}"
-            --kind "${{ inputs.storybook-kind }}"
-            --environment "${{ inputs.storybook-environment }}"
-            --mode oidc
-            --api-origin "${{ inputs.api-origin }}"
-          )
-          if [ -n "${{ inputs.project-id }}" ]; then
-            ARGS+=(--project-id "${{ inputs.project-id }}")
-          fi
-          if [ -n "${{ inputs.storybook-repository-id }}" ]; then
-            ARGS+=(--repository-id "${{ inputs.storybook-repository-id }}")
-          fi
-          node "$SCRIPTS/baynex-storybook-sync.mjs" "${ARGS[@]}"
-
-      - name: 8. Judge ingested test results
+      - name: 7. Judge ingested test results
         if: always() && steps.tests.outputs.command-exit != ''
         shell: bash
         env:

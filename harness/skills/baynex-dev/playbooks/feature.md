@@ -15,6 +15,7 @@
 4. **最小垂直スライスを実装し、振る舞いをテストする（`Test Behavior, Not Implementation`）。**
    - 利用者・API 契約・永続化結果・UI の意味構造から観測できる振る舞いをテストする。
    - 並列化はファイルや責務が明確に分離できる場合のみ行い、共有設定やマイグレーションは直列に扱う。
+   - **画面を追加・変更したら Storybook も同じ PR で作る（必須）**: 触れる画面のストーリーを作り、`.baynex/storybook-screens.json` に登録する。人への作成依頼はしない。未登録・白画面・操作不能は CI が止める（`.baynex/harness/STORYBOOK_GATE_GUIDE.md`）。
 5. **変更範囲の検証を実行する（`Prove It Works`）。**
    - 対象 focused test
    - 最小品質ゲート（`node .baynex/harness/scripts/quality-gate.mjs`）と対象言語のビルド/型検査
@@ -24,6 +25,7 @@
 
 ## 完了報告に含める内容
 
+- **UI 変更時は動作確認動画（必須）**: `node .baynex/harness/scripts/demo-video.mjs share` で完成画面を撮影・添付したメディア ID
 - ユーザー/システムから見た変更点とデータ/境界の設計判断
 - 実行したコマンドと実測結果（および未実行範囲の明示）
 - 管理資料の更新要否（Baynex MCP 連携時は監査付き writer + readback 結果）

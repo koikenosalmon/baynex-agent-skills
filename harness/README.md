@@ -35,6 +35,7 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/CLOUD_COST_STANDARD.md` | クラウドコスト設計・レビュー・定期監視標準（D1/R2/DO/Workers） | 正本から上書き同期 |
 | `.baynex/harness/DESIGN_REVIEW_MCP.md` | CI 不要の判断AIデザインレビュー（MCP / ローカル CLI）利用ガイド | 正本から上書き同期 |
 | `.baynex/harness/DECISIONS_PR_REVIEW_GUIDE.md` | Decisions PR 差分レビュー・BX-182 2段階自動起動・E2E セキュリティ通過関数束導入ガイド | 正本から上書き同期 |
+| `.baynex/harness/STORYBOOK_GATE_GUIDE.md` | 触れる画面（Storybook）の必須チェックと自動公開の導入ガイド | 正本から上書き同期 |
 | `.baynex/harness/FEATURE_MAP_5PILLARS_GUIDE.md` | 機能マップ 5 観点自動統合基盤（Manifest v2・差分テスト・UI 撮影・M:N E2E・9:16 大機能解説）利用ガイド | 正本から上書き同期 |
 | `.baynex/harness/scripts/feature-manifest.mjs` | `.baynex/spec-manifest.json` Schema v2 検証・初期化・OIDC/MCP 同期 CLI | 正本から上書き同期 |
 | `.baynex/harness/scripts/report-test-results.mjs` | Flutter / Vitest / JUnit / Node テスト出力の差分シャード取込 CLI | 正本から上書き同期 |
@@ -48,6 +49,9 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/skills/baynex-dev/` | 8 プレイブック（判断AIデザインレビュー＆UI セルフレビュー、ミューテーションテスト改善ループ含む）・原則・オフライン UI/UX レビュー検索 CLI/データ・MIT 帰属 | 正本から上書き同期 |
 | `.baynex/harness/scripts/design-review.mjs` | ローカル画像/コード→Baynex MCP `review_design` 呼出 CLI（`--serve-mcp` で単体 stdio MCP サーバー起動可） | 正本から上書き同期 |
 | `.baynex/harness/scripts/design-review-mcp.mjs` | 依存ゼロの単体 stdio MCP サーバー（`review_design`〔`imagePaths`/`imageFiles` 対応〕と `list_design_reviews` のみ公開） | 正本から上書き同期 |
+| `.baynex/harness/scripts/demo-video.mjs` | 完成画面の動作確認動画を撮影（Playwright / iOS シミュレーター）・H.264 変換・作業へ添付・チャット返信する CLI（要 `ffmpeg`、Web 撮影は要 `playwright`） | 正本から上書き同期 |
+| `.baynex/harness/scripts/silent-host.mjs` | 検証前に Mac の音声出力が無音かを確認し、できなければ止める（`demo-video.mjs` などが使う） | 正本から上書き同期 |
+| `.baynex/harness/scripts/narrate-video.mjs` | 無音の録画へ、スピーカーを鳴らさず読み上げ・音声ファイルを合成する CLI（要 `ffmpeg`、読み上げは macOS） | 正本から上書き同期 |
 | `.baynex/harness/templates/mcp-design-review.json` | Claude / Codex / Antigravity / Orca 向け単体 MCP 設定テンプレート | 正本から上書き同期 |
 | `.baynex/harness/scripts/quality-gate.mjs` | 最小ハード境界検査（構文・NUL・秘密情報・運用致命境界） | 正本から上書き同期 |
 | `.baynex/harness/scripts/ops-check.mjs` | 運用自動化安全性・健全性チェッカー（PR 破壊的 DDL・ルール・シード・Observability サンプリング・Safe Outputs 権限分離・マニフェスト） | 正本から上書き同期 |

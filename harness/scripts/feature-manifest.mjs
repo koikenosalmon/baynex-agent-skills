@@ -32,6 +32,14 @@ export function normalizeStateKind(raw) {
   return UI_STATE_KINDS.includes(val) ? val : 'normal';
 }
 
+/** `card_error` and `default` style state ids mapped to the manifest's state kinds. */
+export function storyStateKind(stateId) {
+  const id = String(stateId || '').toLowerCase();
+  if (UI_STATE_KINDS.includes(id)) return id;
+  if (id === 'permission_denied') return 'permission';
+  return UI_STATE_KINDS.find(kind => kind !== 'normal' && id.split(/[_.:-]/).includes(kind)) ?? 'normal';
+}
+
 export function validateFeatureManifest(manifest) {
   const errors = [];
   const warnings = [];

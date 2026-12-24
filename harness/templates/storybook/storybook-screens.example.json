@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "projectId": "product-0000000000000",
+  "repositoryId": "my-app-storybook",
+  "kind": "flutter-web",
+  "entry": "index.html",
+  "storyUrl": "{entry}?story={storyId}",
+  "viewports": { "mobile": { "width": 390, "height": 844 } },
+  "gate": {
+    "packageRoot": "app",
+    "uiGlobs": ["app/lib/features/**"],
+    "storyEntry": "app/lib/storybook_main.dart",
+    "storyGlobs": ["app/lib/storybook/**"],
+    "pendingFeatures": [
+      { "featureKey": "billing.history", "reason": "Not built yet; tracked as a follow-up task" }
+    ]
+  },
+  "screens": [
+    {
+      "screenId": "my-app-home",
+      "title": "ホーム",
+      "stateId": "normal",
+      "storyId": "my-app-home/normal",
+      "viewport": "mobile",
+      "appSurface": "モバイル",
+      "sources": ["app/lib/features/home/home_screen.dart"]
+    }
+  ]
+}
