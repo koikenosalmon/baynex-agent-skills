@@ -26,7 +26,21 @@ jobs:
       kit-ref: main
       manifest-path: ".baynex/spec-manifest.json"
       run-manifest: true
+      # Spec rules: extracted from `@baynex-spec <featureKey> <functional|non_functional> <ruleId>: <text>` source comments
+      # spec-index-path: ".harness-stash/spec-index.json"
+      # Test Assurance: without test-command and test-report-path no test result reaches Baynex
+      # setup-command: "npm ci"
+      # test-command: "npx vitest run --reporter=json --outputFile=.harness-stash/vitest.json"
+      # test-report-path: ".harness-stash/vitest.json"
+      # test-format: "vitest"
+      # fail-on-test-failure: true
+      # fail-on-missing-rule-links: true
       test-sync-mode: "full_sync"
       run-explainers: ${{ inputs.run-explainers || false }}
       explainer-major: ${{ inputs.explainer-major || '' }}
+      # Optional: auto-publish interactive Storybook mocks (Flutter Web or Storybook Web) via GitHub OIDC
+      # storybook-build-command: "cd apps/mobile && flutter pub get && flutter build web -t lib/storybook_main.dart --release"
+      # storybook-dir: "apps/mobile/build/web"
+      # storybook-screens-file: ".baynex/storybook-screens.json"
+      # storybook-kind: "flutter-web"
     secrets: inherit

@@ -23,6 +23,119 @@ import {
   sha256Hex,
 } from './feature-sync-client.mjs';
 import { loadAndValidateManifest } from './feature-manifest.mjs';
+import { assertPlainExplainerCopy } from './explainer-copy-guard.mjs';
+
+export const EXPLAINER_FORMAT_VERSION = 'plain-ja-v2';
+
+const ARCHETYPE_LABELS = Object.freeze({
+  interactive_ui: '操作できる画面',
+  static_ui: '閲覧用の画面',
+  backend_api: '裏側の処理',
+  platform_infra: '土台のしくみ',
+});
+
+const SURFACE_LABELS = Object.freeze({
+  mobile: 'スマホアプリ',
+  web: 'ウェブ版',
+  desktop: 'パソコン版',
+  app: 'アプリ',
+  api: 'サーバー連携',
+  worker: '裏側の処理',
+  cli: '運用ツール',
+  pipeline: '自動処理',
+  student: '生徒向けアプリ',
+  coach: 'コーチ向けアプリ',
+  admin: '管理画面',
+  default: 'アプリ',
+});
+
+function hasJapaneseText(value) {
+  return /[\u3040-\u30ff\u3400-\u9fff]/.test(String(value || ''));
+}
+
+function buildSurfaceLabelMap(manifest) {
+  const map = {};
+  const list = Array.isArray(manifest?.surfaces) ? manifest.surfaces : [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const id = String(entry.id || '').trim();
+    const label = String(entry.label || '').trim();
+    if (!id) continue;
+    if (label && hasJapaneseText(label)) {
+      map[id] = label;
+    } else if (entry.kind && SURFACE_LABELS[String(entry.kind).toLowerCase()]) {
+      map[id] = SURFACE_LABELS[String(entry.kind).toLowerCase()];
+    } else if (SURFACE_LABELS[id.toLowerCase()]) {
+      map[id] = SURFACE_LABELS[id.toLowerCase()];
+    }
+  }
+  return map;
+}
+
+function describeArchetype(archetype) {
+  return ARCHETYPE_LABELS[String(archetype || '').trim()] || '主な機能';
+}
+
+function describeSurfaces(surfaces, surfaceLabels = {}) {
+  const raw = Array.isArray(surfaces) && surfaces.length > 0 ? surfaces : ['app'];
+  const labels = raw.map((id) => {
+    const key = String(id || '').trim();
+    if (surfaceLabels[key]) return surfaceLabels[key];
+    if (SURFACE_LABELS[key.toLowerCase()]) return SURFACE_LABELS[key.toLowerCase()];
+    if (hasJapaneseText(key)) return key;
+    return '対象アプリ';
+  });
+  return [...new Set(labels)].join('・');
+}
+
+function describeFeatureAction(feature) {
+  const archetype = String(feature?.archetype || 'interactive_ui');
+  if (archetype === 'static_ui') {
+    return '必要な情報を整理して、ひと目で分かりやすく確認できます';
+  }
+  if (archetype === 'backend_api') {
+    return 'アプリからの依頼を受け取り、必要な処理と結果を正確に返します';
+  }
+  if (archetype === 'platform_infra') {
+    return '全体の安定稼働と安全なデータのやり取りを裏側で支えます';
+  }
+  return '画面を見ながら操作でき、必要な確認や入力をスムーズに進められます';
+}
+
+function describeFeatureSafety(feature) {
+  const hasApi = Boolean(feature?.match?.apiPrefixes?.length);
+  const hasData = Boolean(feature?.match?.tablePrefixes?.length);
+  if (hasApi && hasData) {
+    return '利用権限を確認してから受け付け、必要な情報だけを分けて守ります';
+  }
+  if (hasApi) {
+    return '窓口ごとに本人確認と利用権限の確認を行います';
+  }
+  if (hasData) {
+    return '他の利用者の情報と混ざらないように分けて安全に管理します';
+  }
+  return '許可のない操作や想定外の入力は受付時に止めます';
+}
+
+function buildForbiddenTermsFromDigestInfo(majorDigestInfo) {
+  const terms = new Set();
+  for (const f of majorDigestInfo?.childFeatures || []) {
+    if (f?.featureKey && /[._/-]/.test(f.featureKey)) terms.add(f.featureKey);
+    for (const a of f?.match?.apiPrefixes || []) {
+      if (a && String(a).length >= 4) terms.add(String(a));
+    }
+  }
+  for (const a of majorDigestInfo?.apiPrefixes || []) {
+    if (a && String(a).length >= 4) terms.add(String(a));
+  }
+  for (const p of majorDigestInfo?.evidenceFiles || []) {
+    if (p && String(p).length >= 4) terms.add(String(p));
+  }
+  if (majorDigestInfo?.securityArchIrDigest) {
+    terms.add(String(majorDigestInfo.securityArchIrDigest).slice(0, 12));
+  }
+  return [...terms];
+}
 
 const SECURITY_ARCH_PATH_RE = /(?:auth|rbac|session|token|security|middleware|guard|policy|migration|schema|firestore\.rules|storage\.rules|proto|openapi|router|route|api|worker|monitor|error|adr)/i;
 const PURE_VISUAL_EXT_RE = /\.(?:css|scss|sass|less|svg|png|jpg|jpeg|webp|gif|ico|woff2?|ttf|otf|arb|po|pot)$/i;
@@ -119,6 +232,7 @@ export async function computeMajorArchDigests({
     }
 
     const irPayload = {
+      explainerFormatVersion: EXPLAINER_FORMAT_VERSION,
       majorKey,
       title: major.title,
       childFeatureKeys: childFeatures.map((f) => f.featureKey).sort(),
@@ -132,6 +246,7 @@ export async function computeMajorArchDigests({
     results.push({
       majorKey,
       title: major.title,
+      explainerFormatVersion: EXPLAINER_FORMAT_VERSION,
       targetDurationSec: Number(major.explainer?.targetDurationSec || 150),
       childFeatures,
       apiPrefixes: irPayload.apiPrefixes,
@@ -147,97 +262,115 @@ export async function computeMajorArchDigests({
 /**
  * Generates a deterministic 9:16 ExplainerSpec with chapters mapped to `coveredFeatureKeys`.
  */
-export function buildDeterministicExplainerSpec(majorDigestInfo, { projectName = 'Project' } = {}) {
-  const { majorKey, title, childFeatures, apiPrefixes, tablePrefixes, evidenceFiles, securityArchIrDigest } = majorDigestInfo;
+export function buildDeterministicExplainerSpec(
+  majorDigestInfo,
+  { projectName = '対象プロダクト', surfaceLabels = {} } = {},
+) {
+  const { majorKey, title, childFeatures, apiPrefixes, tablePrefixes, securityArchIrDigest } = majorDigestInfo;
   const subKeys = childFeatures.map((f) => f.featureKey);
+  const allSurfacesText = describeSurfaces(
+    childFeatures.flatMap((f) => (Array.isArray(f.surfaces) ? f.surfaces : ['app'])),
+    surfaceLabels,
+  );
 
   const scenes = [
     {
       id: 'ch-overview',
-      title: `${title} の全体構造`,
+      title: `${title} の全体像`,
       kind: 'overview',
       coveredFeatureKeys: subKeys.slice(0, 2),
-      narration: `${projectName} の「${title}」領域における技術設計とセキュリティ境界を解説します。対象となる ${childFeatures.length} 個の小機能と API・データの流れを確認します。`,
-      bullets: childFeatures.slice(0, 4).map((f) => `${f.title} (${f.archetype || 'interactive_ui'})`),
+      narration: `${projectName} の「${title}」でできることと、安心して使うための安全対策を紹介します。対象となる ${childFeatures.length} 個の機能の使い方を順番に確認します。`,
+      bullets: childFeatures.slice(0, 4).map((f) => `${f.title}（${describeArchetype(f.archetype)}）`),
     },
-    ...childFeatures.slice(0, 5).map((f, idx) => ({
-      id: `ch-feat-${idx + 1}`,
-      title: f.title,
-      kind: idx % 2 === 0 ? 'architecture' : 'dataflow',
-      coveredFeatureKeys: [f.featureKey],
-      narration: `小機能「${f.title}」は ${(f.surfaces || ['app']).join('・')} 向けに構成され、境界検証と異常系ハンドリングをコード正本で担保しています。`,
-      bullets: [
-        `Feature Key: ${f.featureKey}`,
-        `Archetype: ${f.archetype || 'interactive_ui'} / Surfaces: ${(f.surfaces || ['default']).join(', ')}`,
-        ...(f.match?.apiPrefixes?.length ? [`API: ${f.match.apiPrefixes.slice(0, 3).join(', ')}`] : []),
-        ...(f.match?.tablePrefixes?.length ? [`Data: ${f.match.tablePrefixes.slice(0, 3).join(', ')}`] : []),
-      ],
-    })),
+    ...childFeatures.slice(0, 5).map((f, idx) => {
+      const surfaceText = describeSurfaces(f.surfaces, surfaceLabels);
+      const actionText = describeFeatureAction(f);
+      const safetyText = describeFeatureSafety(f);
+      return {
+        id: `ch-feat-${idx + 1}`,
+        title: f.title,
+        kind: idx % 2 === 0 ? 'architecture' : 'dataflow',
+        coveredFeatureKeys: [f.featureKey],
+        narration: `「${f.title}」は${surfaceText}で使える機能です。${actionText}。また、${safetyText}。`,
+        bullets: [
+          `対象アプリ: ${surfaceText}`,
+          `できること: ${actionText}`,
+          `安全対策: ${safetyText}`,
+        ],
+      };
+    }),
     {
       id: 'ch-security',
-      title: '防御境界とセキュリティ検証',
+      title: '安心して使うための安全対策',
       kind: 'security',
       coveredFeatureKeys: subKeys,
-      narration: `最後に防御境界です。API 認可・入力スキーマ検証・秘密情報の分離を徹底し、構造 IR に変更が入った場合のみ自動で解説を再生成します。`,
+      narration: '最後に安全対策です。本人確認と権限チェック、情報の保護、そして変更が入ったときの自動見直しによって、いつでも安心して使える状態を保ちます。',
       bullets: [
-        apiPrefixes.length ? `API 境界: ${apiPrefixes.slice(0, 4).join(', ')}` : 'API 境界: 全エンドポイントで fail-closed 認可検証',
-        tablePrefixes.length ? `データ境界: ${tablePrefixes.slice(0, 4).join(', ')}` : 'データ境界: テナント・プロジェクト分離を強制',
-        evidenceFiles.length ? `根拠ファイル: ${evidenceFiles.slice(0, 3).join(', ')}` : '根拠: コード正本・テスト契約',
+        apiPrefixes.length ? '安全対策: 窓口ごとに本人確認と利用権限の確認を行います' : '安全対策: 許可のない操作は受付時にすべて止めます',
+        tablePrefixes.length ? 'データ保護: 必要な情報だけを分けて安全に管理します' : 'データ保護: 他の利用者や案件の情報と混ざらないように守ります',
+        '鮮度管理: 内容に大きな変更が入ったときは解説を自動で見直します',
       ],
     },
   ];
 
   const designPoints = [
     {
-      category: '構造設計',
-      title: `${title}（${childFeatures.length} 小機能統合）`,
-      detail: `対象キー: ${subKeys.join(', ')}`,
+      category: '全体構成',
+      title: `${title}（${childFeatures.length}つの機能をまとめて案内）`,
+      detail: `対象アプリは${allSurfacesText}です。できることと使い方を分かりやすく確認できます。`,
     },
     ...(apiPrefixes.length > 0 ? [{
-      category: 'API 契約',
-      title: 'エンドポイント境界',
-      detail: apiPrefixes.slice(0, 6).join(', '),
+      category: 'できること',
+      title: '依頼の受付と確認の流れ',
+      detail: 'アプリからの操作を正しい手順で受け取り、必要な結果だけを分かりやすく返します。',
     }] : []),
     ...(tablePrefixes.length > 0 ? [{
-      category: 'データモデル',
-      title: '永続化テーブル群',
-      detail: tablePrefixes.slice(0, 6).join(', '),
+      category: '安全対策',
+      title: '情報の安全な保管',
+      detail: '必要な情報だけを整理して保管し、関係のない利用者の情報と混ざらないように守ります。',
     }] : []),
   ];
 
   const securityCheckpoints = [
     {
-      area: '認証・認可',
-      title: 'Fail-closed 境界チェック',
+      area: '本人確認',
+      title: '許可のない操作の遮断',
       status: 'verified',
-      detail: '未認証・越権リクエストをシステム境界で遮断。',
+      detail: '利用権限のないアクセスや想定外の操作は、入口で確実に止めます。',
     },
     {
       area: '鮮度管理',
-      title: '構造 IR ダイジェスト監視',
+      title: '解説内容の自動更新チェック',
       status: 'verified',
-      detail: `security_arch_ir_digest: ${securityArchIrDigest.slice(0, 12)}`,
+      detail: '機能や安全対策に大きな変更が入ったときだけ、解説を新しい内容へ作り直します。',
     },
   ];
 
-  return {
+  const spec = {
     majorKey,
     scopeKind: 'major',
-    title: `${title}｜技術設計・セキュリティ解説`,
-    summary: `${title} の全体構造・主要フロー・セキュリティ境界を9:16動画で図解`,
+    explainerFormatVersion: EXPLAINER_FORMAT_VERSION,
+    title: `${title}｜やさしい機能と安全対策ガイド`,
+    summary: `${title} の対象アプリ・できること・安全対策を縦型動画で分かりやすく案内します`,
     securityArchIrDigest,
     scenes,
     designPoints,
     securityCheckpoints,
   };
+
+  assertPlainExplainerCopy(spec, {
+    context: 'deterministic_spec',
+    forbiddenTerms: buildForbiddenTermsFromDigestInfo(majorDigestInfo),
+  });
+  return spec;
 }
 
 /**
  * Pluggable TTS synthesis:
  *  - `edge-tts`: Free Microsoft neural Japanese TTS (`ja-JP-KeitaNeural`)
- *  - `gemini-tts`: Gemini 2.5 Flash TTS with SHA-256 disk cache (paid only on cache miss)
  *  - `local-oss`: User-supplied shell command (`BAYNEX_LOCAL_TTS_CMD`, e.g. VOICEVOX / Piper)
  *  - `silent`: Deterministic silent WAV via ffmpeg (offline CI smoke test)
+ *  (Metered `gemini-tts` was retired under Item #656.)
  */
 export async function synthesizeTtsAudio({
   text,
@@ -246,11 +379,10 @@ export async function synthesizeTtsAudio({
   voice = 'ja-JP-KeitaNeural',
   cacheDir = '.harness-stash/tts-cache',
   env = process.env,
-  fetchImpl = globalThis.fetch,
 } = {}) {
   const normalized = normalizeNarrationText(text);
   const resolvedProvider = provider === 'auto'
-    ? (env.BAYNEX_TTS_PROVIDER || (env.BAYNEX_LOCAL_TTS_CMD ? 'local-oss' : (env.GEMINI_TTS_ENABLED === 'true' && env.GEMINI_API_KEY ? 'gemini-tts' : 'edge-tts')))
+    ? (env.BAYNEX_TTS_PROVIDER || (env.BAYNEX_LOCAL_TTS_CMD ? 'local-oss' : 'edge-tts'))
     : provider;
 
   const cacheKey = sha256Hex(`${resolvedProvider}:${voice}:${normalized}`);
@@ -290,37 +422,6 @@ export async function synthesizeTtsAudio({
     return { provider: 'edge-tts', cacheHit: false, path: outPath };
   }
 
-  if (resolvedProvider === 'gemini-tts') {
-    const apiKey = env.GEMINI_API_KEY || env.BAYNEX_GEMINI_API_KEY;
-    if (!apiKey) throw new Error('gemini_tts_missing_api_key');
-    const model = env.BAYNEX_GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: normalized }] }],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: env.BAYNEX_GEMINI_TTS_VOICE || 'Kore' } } },
-        },
-      }),
-    });
-    if (!res.ok) throw new Error(`gemini_tts_http_error:${res.status}`);
-    const data = await res.json();
-    const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (!b64) throw new Error('gemini_tts_empty_audio');
-    const pcmBytes = Buffer.from(b64, 'base64');
-    const rawPcm = `${outPath}.pcm`;
-    await writeFile(rawPcm, pcmBytes);
-    const enc = spawnSync('ffmpeg', [
-      '-y', '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', rawPcm, outPath,
-    ], { encoding: 'utf8', timeout: 30_000 });
-    if (enc.status !== 0) throw new Error(`gemini_tts_ffmpeg_failed:${(enc.stderr || '').slice(-300)}`);
-    await writeFile(cachedPath, await readFile(outPath));
-    return { provider: 'gemini-tts', cacheHit: false, path: outPath };
-  }
-
   if (resolvedProvider === 'local-oss') {
     const cmdTemplate = env.BAYNEX_LOCAL_TTS_CMD;
     if (!cmdTemplate) throw new Error('local_oss_tts_missing_BAYNEX_LOCAL_TTS_CMD');
@@ -341,6 +442,7 @@ function escapeHtml(s) {
 }
 
 export function renderSlideHtml(scene, { index, total, majorTitle }) {
+  assertPlainExplainerCopy({ majorTitle, scenes: [scene] }, { context: 'slide_html' });
   const segs = Array.from({ length: total }, (_, i) => `<div class="seg ${i <= index ? 'on' : ''}"></div>`).join('');
   const items = (scene.bullets || []).map((b) => `<div class="item">${escapeHtml(b)}</div>`).join('');
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>
@@ -354,7 +456,7 @@ export function renderSlideHtml(scene, { index, total, majorTitle }) {
   .sub{margin-top:28px;background:rgba(0,0,0,.68);border-radius:18px;padding:24px 26px;font-size:26px;line-height:1.5;font-weight:700;text-align:center}
   </style></head><body>
   <div class="segs">${segs}</div>
-  <div class="pill">Ch.${index + 1} / ${total} · ${escapeHtml(majorTitle)}</div>
+  <div class="pill">第${index + 1}章 / 全${total}章 · ${escapeHtml(majorTitle)}</div>
   <h1>${escapeHtml(scene.title)}</h1>
   <div class="card">${items}</div>
   <div class="sub">${escapeHtml(scene.narration)}</div>
@@ -373,6 +475,8 @@ export async function planMajorExplainerSync({
   if (!validation.ok) throw new Error(`invalid_feature_manifest:${validation.errors.join(',')}`);
   const digests = await computeMajorArchDigests({ manifest, repoRoot });
   const filtered = onlyMajor ? digests.filter((d) => d.majorKey === onlyMajor) : digests;
+  const surfaceLabels = buildSurfaceLabelMap(manifest);
+  const projectName = manifest.projectName || manifest.projectTitle || '対象プロダクト';
 
   const actions = [];
   let queued = 0;
@@ -389,7 +493,7 @@ export async function planMajorExplainerSync({
       securityArchIrDigest: d.securityArchIrDigest,
       previousDigest: prevDigest || null,
       coveredFeatureKeys: d.childFeatures.map((f) => f.featureKey),
-      spec: action === 'generate' ? buildDeterministicExplainerSpec(d, { projectName: manifest.projectName || manifest.projectTitle || manifest.projectId || 'Project' }) : null,
+      spec: action === 'generate' ? buildDeterministicExplainerSpec(d, { projectName, surfaceLabels }) : null,
     });
   }
 
@@ -419,6 +523,14 @@ export async function publishMajorExplainer({
   fetchImpl = globalThis.fetch,
   env = process.env,
 } = {}) {
+  assertPlainExplainerCopy(
+    {
+      ...spec,
+      ...(Array.isArray(chapters) ? { chapters } : {}),
+    },
+    { context: 'publish_major_explainer' },
+  );
+
   const videoBytes = await readFile(videoPath);
   const videoSha = sha256Hex(videoBytes);
   const thumbBytes = thumbnailPath ? await readFile(thumbnailPath).catch(() => null) : null;
@@ -499,6 +611,8 @@ export async function renderMajorExplainerVideo({
   playwrightChromium = null,
   env = process.env,
 } = {}) {
+  assertPlainExplainerCopy(spec, { context: 'render_major_explainer' });
+
   const workDir = resolve(outDir, spec.majorKey);
   await mkdir(workDir, { recursive: true });
 
@@ -608,7 +722,7 @@ async function main(argv) {
     console.log([
       'Usage:',
       '  baynex-explainer-sync plan [--manifest .baynex/spec-manifest.json] [--major <majorKey>] [--max-per-run 3] [--force] [--json]',
-      '  baynex-explainer-sync render [--manifest .baynex/spec-manifest.json] [--major <majorKey>] [--tts auto|edge-tts|gemini-tts|local-oss|silent] [--out-dir .harness-stash/explainers] [--max-per-run 3] [--force] [--publish] [--project-id <id>] [--mode auto|oidc|mcp] [--dry-run]',
+      '  baynex-explainer-sync render [--manifest .baynex/spec-manifest.json] [--major <majorKey>] [--tts auto|edge-tts|local-oss|silent] [--out-dir .harness-stash/explainers] [--max-per-run 3] [--force] [--publish] [--project-id <id>] [--mode auto|oidc|mcp] [--dry-run]',
       '  baynex-explainer-sync publish --video <mp4> --spec <spec.json> [--thumbnail <png>] [--duration <sec>] [--project-id <id>] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--dry-run]',
     ].join('\n'));
     return;

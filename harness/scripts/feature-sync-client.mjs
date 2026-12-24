@@ -115,6 +115,28 @@ export function extractInlineFeatureTags(text) {
   return [...found];
 }
 
+/**
+ * Extracts explicit 1-line spec rule tags from test files or test titles:
+ *   @baynex-rule:rule-1a2b3c4d5e6f
+ *   @baynex-rule(rule-1a2b3c4d5e6f, bnd-9f8e7d6c5b4a)
+ *   baynex-rule: rule-1a2b3c4d5e6f
+ */
+export function extractInlineRuleTags(text) {
+  if (!text || typeof text !== 'string') return [];
+  const found = new Set();
+  const re = /(?:@baynex-rule\s*[:(]\s*([A-Za-z0-9._:,\s-]+?)(?:\)|$|\s*\*\/|\s*$)|baynex-rule\s*:\s*([A-Za-z0-9._:,\s-]+))/gim;
+  for (const match of text.matchAll(re)) {
+    const raw = (match[1] || match[2] || '').trim();
+    for (const token of raw.split(/[\s,]+/)) {
+      const id = token.trim().replace(/[)'"`.;]+$/g, '');
+      if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id)) {
+        found.add(id);
+      }
+    }
+  }
+  return [...found];
+}
+
 export function getGitHeadSha(cwd = process.cwd()) {
   try {
     const sha = execFileSync('git', ['rev-parse', 'HEAD'], {
@@ -236,39 +258,57 @@ export async function resolveAuthContext({
   throw new Error(`unsupported_auth_mode:${mode}`);
 }
 
-export async function postCiJson(endpointPath, body, auth, { idempotencyKey = null, fetchImpl = globalThis.fetch } = {}) {
+const RETRYABLE_CI_STATUSES = new Set([500, 502, 503, 504]);
+
+export async function postCiJson(
+  endpointPath,
+  body,
+  auth,
+  { idempotencyKey = null, fetchImpl = globalThis.fetch, maxRetries = 2, retryBaseMs = 500 } = {},
+) {
   const url = `${auth.apiOrigin.replace(/\/+$/, '')}${endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`}`;
-  const bearer = typeof auth.getTokenForEndpoint === 'function'
-    ? await auth.getTokenForEndpoint(endpointPath)
-    : auth.token;
-  const headers = {
-    'content-type': 'application/json',
-    authorization: `Bearer ${bearer}`,
-  };
-  if (idempotencyKey) headers['idempotency-key'] = String(idempotencyKey);
-  if (auth.cfClientId && auth.cfClientSecret) {
-    headers['cf-access-client-id'] = auth.cfClientId;
-    headers['cf-access-client-secret'] = auth.cfClientSecret;
-  }
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  let json = null;
-  try {
-    json = text ? JSON.parse(text) : {};
-  } catch {
-    json = { raw: text.slice(0, 500) };
-  }
-  if (!res.ok) {
+  const canMintFreshToken = typeof auth.getTokenForEndpoint === 'function';
+  const attempts = canMintFreshToken ? Math.max(1, Number(maxRetries) + 1) : 1;
+  const serializedBody = JSON.stringify(body);
+  let lastError = null;
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const bearer = canMintFreshToken
+      ? await auth.getTokenForEndpoint(endpointPath)
+      : auth.token;
+    const headers = {
+      'content-type': 'application/json',
+      authorization: `Bearer ${bearer}`,
+    };
+    if (idempotencyKey) headers['idempotency-key'] = String(idempotencyKey);
+    if (auth.cfClientId && auth.cfClientSecret) {
+      headers['cf-access-client-id'] = auth.cfClientId;
+      headers['cf-access-client-secret'] = auth.cfClientSecret;
+    }
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: serializedBody,
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = { raw: text.slice(0, 500) };
+    }
+    if (res.ok) return json;
     const err = new Error(`ci_api_error:${res.status}:${endpointPath}:${JSON.stringify(json).slice(0, 300)}`);
     err.status = res.status;
     err.body = json;
-    throw err;
+    lastError = err;
+    if (!RETRYABLE_CI_STATUSES.has(res.status) || attempt >= attempts - 1) {
+      throw err;
+    }
+    const delayMs = Math.max(0, Number(retryBaseMs) || 0) * (2 ** attempt);
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
-  return json;
+  throw lastError;
 }
 
 export async function callWorkExecMcp(toolName, args, auth, { fetchImpl = globalThis.fetch } = {}) {

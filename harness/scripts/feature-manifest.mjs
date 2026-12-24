@@ -331,11 +331,34 @@ export async function loadAndValidateManifest(manifestPath, cwd = process.cwd())
   return { absPath, manifest, validation };
 }
 
+/** Loads the output of extract-spec-rules (or a repository's own generator) and refuses unclassified rules. */
+export async function loadSpecIndexItems(absPath, manifest) {
+  const text = await readFile(absPath, 'utf8');
+  const parsed = JSON.parse(text);
+  const items = Array.isArray(parsed) ? parsed : parsed?.specIndexItems;
+  if (!Array.isArray(items) || items.length === 0) throw new Error('spec_index_empty');
+  const known = new Set((manifest.features || []).map((f) => f.featureKey));
+  let rulesCount = 0;
+  for (const item of items) {
+    if (!known.has(item?.featureKey)) throw new Error(`spec_index_unknown_feature:${item?.featureKey}`);
+    const ruleItems = Array.isArray(item.ruleItems) ? item.ruleItems : [];
+    if (ruleItems.length === 0) throw new Error(`spec_index_rules_empty:${item.featureKey}`);
+    for (const rule of ruleItems) {
+      if (!['functional', 'non_functional'].includes(rule?.requirementCategory)) {
+        throw new Error(`spec_index_unclassified_rule:${item.featureKey}:${rule?.ruleId || ''}`);
+      }
+    }
+    rulesCount += ruleItems.length;
+  }
+  return { items, rulesCount, digest: sha256Hex(text) };
+}
+
 export async function syncFeatureManifestToBaynex({
   manifestPath = DEFAULT_MANIFEST_PATH,
   cwd = process.cwd(),
   projectId = null,
   commitSha = null,
+  specIndexPath = '',
   mode = 'auto',
   apiOrigin = DEFAULT_API_ORIGIN,
   mcpUrl = '',
@@ -358,6 +381,11 @@ export async function syncFeatureManifestToBaynex({
     commitSha: resolvedSha,
     manifest: { ...manifest, projectId: resolvedProjectId },
   };
+  let specIndex = null;
+  if (specIndexPath) {
+    specIndex = await loadSpecIndexItems(resolve(cwd, specIndexPath), manifest);
+    payload.specIndexItems = specIndex.items;
+  }
 
   if (dryRun) {
     return {
@@ -371,6 +399,7 @@ export async function syncFeatureManifestToBaynex({
         majorCount: validation.majorCount,
         featureCount: validation.featureCount,
         surfaceCount: validation.surfaceCount,
+        ...(specIndex ? { specIndexCount: specIndex.items.length, specRulesCount: specIndex.rulesCount } : {}),
       },
     };
   }
@@ -378,7 +407,7 @@ export async function syncFeatureManifestToBaynex({
   const auth = await resolveAuthContext({ mode, apiOrigin, mcpUrl, envFile, env, fetchImpl });
   if (auth.mode === 'oidc') {
     const response = await postCiJson('/api/ci/v1/feature-manifest', payload, auth, {
-      idempotencyKey: `manifest-${resolvedProjectId}-${resolvedSha.slice(0, 12)}-${validation.manifestDigest.slice(0, 12)}`,
+      idempotencyKey: `manifest-${resolvedProjectId}-${resolvedSha.slice(0, 12)}-${validation.manifestDigest.slice(0, 12)}${specIndex ? `-${specIndex.digest.slice(0, 12)}` : ''}`,
       fetchImpl,
     });
     return { ok: true, transport: 'oidc', validation, response };
@@ -416,7 +445,7 @@ async function main(argv) {
       'Usage:',
       '  feature-manifest validate [--manifest .baynex/spec-manifest.json] [--json]',
       '  feature-manifest init [--target .] [--project-id <id>] [--repository-id <id>] [--surfaces app,api] [--force]',
-      '  feature-manifest sync [--manifest .baynex/spec-manifest.json] [--project-id <id>] [--commit-sha <sha>] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--dry-run] [--json]',
+      '  feature-manifest sync [--manifest .baynex/spec-manifest.json] [--project-id <id>] [--commit-sha <sha>] [--spec-index .harness-stash/spec-index.json] [--mode auto|oidc|mcp] [--api-origin <url>] [--mcp-url <url>] [--dry-run] [--json]',
     ].join('\n'));
     return;
   }
@@ -449,6 +478,7 @@ async function main(argv) {
       cwd,
       projectId: opts['project-id'] || null,
       commitSha: opts['commit-sha'] || null,
+      specIndexPath: opts['spec-index'] || '',
       mode: opts.mode || 'auto',
       apiOrigin: opts['api-origin'] || DEFAULT_API_ORIGIN,
       mcpUrl: opts['mcp-url'] || '',
