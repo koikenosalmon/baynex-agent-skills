@@ -1517,6 +1517,12 @@ function parseCliArgs(argv) {
   return args;
 }
 
+/** CI annotation for a snapshot the server accepted but did not store. */
+export function notStoredWarning(result) {
+  if (result?.reason !== 'ref_not_default_branch') return '';
+  return `::warning title=architecture_snapshot_not_stored::${result.branch} is not the default branch registered in Baynex (${result.defaultBranch}), so the snapshot was not stored\n`;
+}
+
 export async function syncSnapshot(snapshot, opts, { fetchImpl = globalThis.fetch, env = process.env } = {}) {
   const auth = await resolveAuthContext({
     mode: opts.auth,
@@ -1596,6 +1602,7 @@ async function main() {
       return;
     }
     const result = await syncSnapshot(snapshot, opts);
+    process.stderr.write(notStoredWarning(result));
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return;
   }

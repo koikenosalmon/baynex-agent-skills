@@ -76,8 +76,8 @@
     },
     {
       "path": "harness/scripts/architecture-scan.mjs",
-      "sha256": "3857f721f0bdb22756ff47e802f41f7a0ce3dafd3955c54c584885a41f39ba02",
-      "bytes": 63882
+      "sha256": "933aef6bee81bc8075cd16e14fc7788d0ded8749dfe8e61a5e397b4187ec2f6b",
+      "bytes": 64303
     },
     {
       "path": "harness/scripts/baynex-e2e-sync.mjs",
