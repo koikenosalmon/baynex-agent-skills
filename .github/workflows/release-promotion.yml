@@ -76,5 +76,5 @@ jobs:
           DELIVERED: ${{ inputs.sha }}
           DEPLOY_WORKFLOWS: ${{ inputs.deploy-workflows }}
         run: |
-          node harness/scripts/promote-release.mjs --direct --base "$DEFAULT_BRANCH" --branch "$RELEASE_BRANCH" \
+          node harness/scripts/promote-release.mjs --direct --wait-minutes 12 --base "$DEFAULT_BRANCH" --branch "$RELEASE_BRANCH" \
             --sha "$DELIVERED" --required "$REQUIRED" --deploy-workflows "$DEPLOY_WORKFLOWS"

@@ -11,8 +11,10 @@
  *     [--direct] [--deploy-workflows deploy.yml,distribute.yml]
  *
  * PR_TOKEN opens and merges the pull request (a GitHub App token, so the checks of the pull request start);
- * GITHUB_TOKEN reads. --direct is for a repository without such a token: no pull request is opened, and the merge happens
- * only when every commit of the release arrived through a merged pull request with all --required checks passed. --deploy-workflows names the workflows that deliver a release: a run of one on this commit
+ * GITHUB_TOKEN reads. --direct is for a repository without such a token: the merge happens only when every commit of the
+ * release arrived through a merged pull request with all --required checks passed. A protected default branch also takes
+ * nothing but a pull request, and one opened with GITHUB_TOKEN would start no checks, so --direct merges the pull request a
+ * person opened from the release branch, after the checks the protection asks for. --deploy-workflows names the workflows that deliver a release: a run of one on this commit
  * that is unfinished postpones the promotion to its own completion event, and one that failed refuses it. Exit: 0 merged or nothing to do, 1 refused or timed out.
  */
 import { appendFileSync, realpathSync } from 'node:fs';
@@ -71,16 +73,25 @@ export async function promoteRelease({ repo, branch, sha, base = 'main', require
     const refused = await unreviewedCommits({ api: read, repo, branch, head: sha, defaultBranch: base, required });
     if (refused.length) throw new Error(`release_contains_unreviewed_commits:${refused.map(item => `${item.sha.slice(0, 12)} ${item.reason}`).join('; ')}`);
     if (await headOf() !== sha) return { status: 'newer_release_pending', version };
+  }
+  // Read from GitHub: the names a caller lists are the evidence of each change, not what the default branch asks for.
+  const protectedNames = direct ? await requiredChecks({ api: read, repo, defaultBranch: base }).catch(error => {
+    if (error.message === 'required_checks_unknown') return null;
+    throw error;
+  }) : null;
+  if (direct && !protectedNames) {
     const merged = await write(`repos/${repo}/merges`, { method: 'POST', body: { base, head: sha, commit_message: `chore(release): promote ${branch}\n\nDeployed commit: ${sha}` } });
     return { status: 'promoted', version, commit: merged?.sha };
   }
   const owner = repo.split('/')[0];
   const query = `repos/${repo}/pulls?state=open&base=${encodeURIComponent(base)}&head=${encodeURIComponent(`${owner}:${branch}`)}`;
-  const pull = (await read(query))[0] ?? await write(`repos/${repo}/pulls`, { method: 'POST', body: { base, head: branch,
+  const opened = (await read(query))[0];
+  if (direct && !opened) throw new Error('promotion_pull_request_missing');
+  const pull = opened ?? await write(`repos/${repo}/pulls`, { method: 'POST', body: { base, head: branch,
     title: `chore(release): ${version} を ${base} へ反映`,
     body: `## ${version}\n\n配布・本番反映が成功した \`${branch}\`（${sha.slice(0, 12)}）を \`${base}\` へ取り込む。\n共通の昇格ワークフローが作成し、必須チェックがすべて通った後に自動でマージする。` } });
   log(`promotion_pull_request:#${pull.number}`);
-  const names = required ?? await requiredChecks({ api: read, repo, defaultBranch: base });
+  const names = protectedNames ?? required ?? await requiredChecks({ api: read, repo, defaultBranch: base });
   const deadline = now() + waitMs;
   for (;;) {
     const states = await requiredStates({ api: read, repo, sha, required: names });
