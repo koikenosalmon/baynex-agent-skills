@@ -116,6 +116,8 @@ export const CI_COST_CASES = [
     files: { [wf('ci')]: workflow('Lint package', '  pull_request:\n    paths: ["packages/lint/**"]', job('lint-package', 'ubicloud-standard-2', steps('npm ci --prefix packages/lint', 'npm test --prefix packages/lint'))) } },
   { id: 'distribution-from-release-branch', expect: 'pass',
     files: { [wf('deploy')]: workflow('Deploy', '  push:\n    branches: ["release*"]', job('deploy-production', MAC, steps('npm run deploy'))) } },
+  { id: 'side-worker-by-hand-from-main', expect: 'pass',
+    files: { [wf('side-worker')]: workflow('Side Worker deploy', '  workflow_dispatch:', job('deploy', 'ubicloud-standard-2', steps('npm run deploy:side-worker'), "    if: github.ref == 'refs/heads/main'\n    environment: preview\n")) } },
   { id: 'approved-promotion-into-main', expect: 'pass',
     files: { [wf('release-promotion')]: workflow('Release promotion', '  workflow_run:\n    workflows: [Deploy]\n    types: [completed]\n    branches: ["release*"]',
       job('promote', MAC, steps('node scripts/release/promote-release.mjs', 'gh pr merge "$PROMOTION_PR" --merge --auto'))) } },

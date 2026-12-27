@@ -38,7 +38,7 @@ const QUESTIONS = {
   },
   'ci-branch-flow': {
     ask: 'Does the workflow respect the release-branch flow in the policy?',
-    compliant: 'Checks cover pull requests into release branches, distribution and production start from a release branch, and only the named promotion workflow merges into main. A workflow without merging, distribution or branch filters is compliant. Extra support for main next to the release branch is compliant.',
+    compliant: 'Checks cover pull requests into release branches, distribution and production start from a release branch, and only the named promotion workflow merges into main. A workflow without merging, distribution or branch filters is compliant. Extra support for main next to the release branch is compliant. So is a tool or side deployment that only workflow_dispatch starts from main, because main holds released code only.',
     violation: 'The workflow merges pull requests by itself (gh pr merge, an auto-merge switch or the merge API) or pushes to main and is not the named promotion workflow, distributes or deploys to production only from main, or limits its pull request checks to main so that release branches go unchecked.',
   },
   // Asked about .baynex/ci-policy.json only: that file starts no job, so the questions about runs and runners cannot be answered from it.
