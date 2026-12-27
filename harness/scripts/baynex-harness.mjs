@@ -240,6 +240,7 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'scripts/explainer-copy-guard.mjs', dest: 'scripts/explainer-copy-guard.mjs', mode: 0o644 },
     { src: 'scripts/baynex-explainer-sync.mjs', dest: 'scripts/baynex-explainer-sync.mjs', mode: 0o755 },
     { src: 'scripts/quality-gate.mjs', dest: 'scripts/quality-gate.mjs', mode: 0o755 },
+    { src: 'scripts/observability-gate.mjs', dest: 'scripts/observability-gate.mjs', mode: 0o644 },
     { src: 'scripts/ops-check.mjs', dest: 'scripts/ops-check.mjs', mode: 0o755 },
     { src: 'scripts/cf-issue-triage.mjs', dest: 'scripts/cf-issue-triage.mjs', mode: 0o755 },
     { src: 'scripts/safe-outputs-validator.mjs', dest: 'scripts/safe-outputs-validator.mjs', mode: 0o755 },

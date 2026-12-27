@@ -198,7 +198,7 @@ CI は既定で Flutter の `stable` 最新版を入れます。アプリが最�
 
 ## iOS を自前の Mac で動かす
 
-iOS ジョブは既定で GitHub の `macos-latest` で動きます。自前の Mac（self-hosted runner）で動かすときは、呼び出し側で `ios-runs-on` に `runs-on` の JSON を渡します（任意）。
+iOS ジョブは既定で自前の Mac（self-hosted runner、ラベル `mac-mini-ios`）で動きます。別のラベルの Mac で動かすときは、呼び出し側で `ios-runs-on` に `runs-on` の JSON を渡します（任意）。
 
 ```yaml
     uses: koikenosalmon/baynex-agent-skills/.github/workflows/app-distribution.yml@v1

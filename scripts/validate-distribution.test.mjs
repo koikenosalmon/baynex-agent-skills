@@ -4,7 +4,7 @@ import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { validateCommonHarnessLayout, validateKitLayout } from './validate-distribution.mjs';
+import { findGithubHostedRunner, validateCommonHarnessLayout, validateKitLayout } from './validate-distribution.mjs';
 
 test('kit validator rejects a missing caller workflow template', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'kit-layout-'));
@@ -39,27 +39,12 @@ test('kit validator rejects a workflow that puts app config into the matrix or d
 
 async function copyHarnessFixture(baseDir) {
   const repoRoot = fileURLToPath(new URL('../', import.meta.url));
-  await mkdir(join(baseDir, '.github/workflows'), { recursive: true });
   await mkdir(join(baseDir, 'skills'), { recursive: true });
   await cp(join(repoRoot, 'harness'), join(baseDir, 'harness'), { recursive: true });
   await cp(join(repoRoot, 'skills/baynex-dev'), join(baseDir, 'skills/baynex-dev'), { recursive: true });
   await cp(join(repoRoot, 'review-lint'), join(baseDir, 'review-lint'), { recursive: true });
-  await cp(
-    join(repoRoot, '.github/workflows/decisions-pr-review.yml'),
-    join(baseDir, '.github/workflows/decisions-pr-review.yml'),
-  );
-  await cp(
-    join(repoRoot, '.github/workflows/feature-5pillars-sync.yml'),
-    join(baseDir, '.github/workflows/feature-5pillars-sync.yml'),
-  );
-  await cp(
-    join(repoRoot, '.github/workflows/storybook-gate.yml'),
-    join(baseDir, '.github/workflows/storybook-gate.yml'),
-  );
-  await cp(
-    join(repoRoot, '.github/workflows/release-promotion.yml'),
-    join(baseDir, '.github/workflows/release-promotion.yml'),
-  );
+  await cp(join(repoRoot, '.github/workflows'), join(baseDir, '.github/workflows'), { recursive: true });
+  await cp(join(repoRoot, 'app-distribution/templates'), join(baseDir, 'app-distribution/templates'), { recursive: true });
   await cp(join(repoRoot, 'harness-export-manifest.json'), join(baseDir, 'harness-export-manifest.json'));
   return pathToFileURL(`${baseDir}/`);
 }
@@ -121,8 +106,8 @@ test('common harness validator passes on valid layout and rejects drift, workflo
 
   const rulesPath = join(base, 'review-lint/lib/rules.mjs');
   const origRules = await readFile(rulesPath, 'utf8');
-  await writeFile(rulesPath, origRules.replace("RUBRIC_VERSION = '2.7.0'", "RUBRIC_VERSION = '2.3.0'"));
-  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.7\.0/);
+  await writeFile(rulesPath, origRules.replace("RUBRIC_VERSION = '2.8.0'", "RUBRIC_VERSION = '2.3.0'"));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.8\.0/);
   await writeFile(rulesPath, origRules);
 
   // 4b. Reject MCP design review regressions (non-executable CLI/MCP server or missing R-COP-09 / R-LAY-14 guidance).
@@ -170,5 +155,14 @@ test('common harness validator passes on valid layout and rejects drift, workflo
     await writeFile(leakPath, text);
     await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), pattern, label);
     await rm(leakPath);
+  }
+});
+
+test('GitHub-hosted runner labels are found in any workflow position, and self-hosted labels pass', () => {
+  for (const text of ['runs-on: ubuntu-latest', "default: '[\"ubuntu-24.04\"]'", 'runner: [macos-15-xlarge]', 'os: windows-2025', 'runs-on: ubuntu-slim']) {
+    assert.equal(findGithubHostedRunner(`jobs:\n  ${text}\n`)?.line, 2, text);
+  }
+  for (const text of ['runs-on: ubicloud-standard-2', 'runs-on: ubicloud-standard-2-ubuntu-2204', 'runs-on: [self-hosted, macOS, ARM64, mac-mini-ios]', '# formerly ubuntu-latest']) {
+    assert.equal(findGithubHostedRunner(text), null, text);
   }
 });

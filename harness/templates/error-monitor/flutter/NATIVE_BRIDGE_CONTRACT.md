@@ -22,6 +22,10 @@ This contract defines the standard `MethodChannel` payload so iOS Swift and Andr
 | `location` | `String` | No | `"AudioCaptureService.swift:startInputTap"` |
 | `stackTrace` | `String` | No | Optional native stack summary |
 | `context` | `Map` | No | Structured non-PII diagnostics (e.g. `route`, `sampleRate`, `stallDurationMs`, `recoveryAttempted`). **NEVER attach raw PCM audio, transcripts, screenshots, emails, or tokens.** |
+| `errorClass` | `String` | No | `"silent_anomaly"`, `"permission"`, `"storage"` … (list in the monitoring guide). Omit it to let Baynex decide |
+| `route` | `String` | No | Screen route pattern such as `"/lesson/:id"` |
+
+`context` accepts allowlisted keys only (`sampleRate`, `stallDurationMs`, `bufferCount`, `state`, `networkType` …) with numbers, booleans or code-like values. Other keys are dropped. Put project-specific numbers under `metrics`. `traceId`, `sessionId` and breadcrumbs are added on the Flutter side.
 
 ## 2. iOS Swift Snippet (`AVAudioEngine` Watchdog Example)
 

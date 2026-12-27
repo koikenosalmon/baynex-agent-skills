@@ -22,11 +22,14 @@ import {
   CODE_DIFF_COMMENT_MARKER,
   formatCodeDiffReviewComment,
 } from '../harness/scripts/format-pr-review-comment.mjs';
+import { loadObservabilityGuard, scanObservability } from '../harness/scripts/observability-gate.mjs';
 import {
   createBaynexErrorMonitor,
   createNodeErrorMonitorMiddleware,
   withBaynexErrorMonitor,
 } from '../harness/templates/error-monitor/server/baynex-error-monitor.mjs';
+import { createBaynexLogger } from '../harness/templates/error-monitor/server/telemetry/logger.mjs';
+import { sanitizeFields, sanitizeRoute, sanitizeText } from '../harness/templates/error-monitor/server/telemetry/privacy.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const HARNESS_CLI = join(REPO_ROOT, 'harness/scripts/baynex-harness.mjs');
@@ -265,7 +268,7 @@ esac
 
 test('non-Baynex virtual repo UI/UX self-review kit: init -> sync -> check -> search.py -> reject --design-system -> quality-gate', async (t) => {
   const rulesSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/rules.mjs'), 'utf8');
-  assert.match(rulesSrc, /export const RUBRIC_VERSION = '2\.7\.0';/);
+  assert.match(rulesSrc, /export const RUBRIC_VERSION = '2\.8\.0';/);
   const layersSrc = await readFile(join(REPO_ROOT, 'review-lint/lib/review-layers.mjs'), 'utf8');
   assert.match(layersSrc, /\['presentation',\s*\[[^\]]*'pages'[^\]]*\]/);
   assert.match(layersSrc, /loading, empty and recoverable error states/);
@@ -484,11 +487,9 @@ test('server error-monitor SDK template redacts PII/secrets, enforces cooldown &
   assert.doesNotMatch(bodyJson, /alice@example\.com/);
   assert.doesNotMatch(bodyJson, /zzzzzzzz/);
   assert.doesNotMatch(bodyJson, new RegExp(fakeToken));
-  assert.equal(sent[0].body.context.authorization, '[REDACTED]');
-  assert.equal(sent[0].body.context.email, '[REDACTED]');
-  assert.equal(sent[0].body.context.pcm, '[REDACTED]');
-  assert.equal(sent[0].body.context.nested.secretKey, '[REDACTED]');
-  assert.equal(sent[0].body.context.nested.safeMetric, 5000);
+  // Privacy policy v2: only allowlisted keys with code-like values leave the app; everything else is dropped.
+  assert.doesNotMatch(bodyJson, /raw-audio-bytes|should-redact/);
+  assert.deepEqual(sent[0].body.context, { route: 'speaker' });
 
   // 2. Cooldown deduplicates identical anomaly within window
   const deduped = await monitor.reportAnomaly({
@@ -571,6 +572,53 @@ test('server error-monitor SDK template redacts PII/secrets, enforces cooldown &
   assert.equal(sent.length, 6);
   assert.equal(sent[5].body.errorCode, 'DB_DOWN');
   assert.equal(sent[5].body.source, 'server_api');
+});
+
+test('error monitoring v2 masks free text, allowlists fields, and carries one trace through logs and reports', async () => {
+  const text = sanitizeText('alice@example.com 090-1234-5678 4111 1111 1111 1111 氏名: 山田花子 password=hunter2 https://x.example/a?key=abc');
+  assert.doesNotMatch(text, /alice|1234-5678|4111|山田花子|hunter2|key=abc/);
+  assert.deepEqual(sanitizeFields({ status: 503, studentName: '山田花子', email: 'alice@example.com' }), { fields: { status: 503 }, dropped: 2 });
+  assert.equal(sanitizeRoute('GET /students/12345?name=hanako'), 'GET /students/:id');
+
+  const traceId = 'cd'.repeat(16);
+  const lines = [];
+  const logger = createBaynexLogger({ service: 'demo', appEnv: 'production', sink: (level, line) => lines.push({ level, line }) });
+  const error = Object.assign(new Error('no lesson for alice@example.com'), { code: 'LESSON_MISSING' });
+  logger.forCorrelation({ traceId }, { route: 'GET /students/12345' }).error('lesson.load_failed', { error, status: 500, email: 'alice@example.com' });
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0].line, /alice|12345|no lesson/);
+  const record = JSON.parse(lines[0].line);
+  assert.equal(record.traceId, traceId);
+  assert.equal(record.error.errorCode, 'LESSON_MISSING');
+  assert.equal(record.droppedFields, 1);
+
+  const sent = [];
+  const waits = [];
+  const boom = () => { throw new Error('no lesson for alice@example.com'); };
+  const worker = withBaynexErrorMonitor({ fetch: boom, queue: boom }, {
+    projectId: 'proj_demo',
+    token: `bxem_${'synthetic'}`,
+    fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 202 }; },
+  });
+  const ctx = { waitUntil: (promise) => waits.push(promise) };
+  const request = new Request('https://service.example/students/12345?name=hanako', { headers: { traceparent: `00-${traceId}-${'1'.repeat(16)}-01` } });
+  await assert.rejects(() => worker.fetch(request, {}, ctx));
+  await assert.rejects(() => worker.queue({ queue: 'mail', messages: [] }, {}, ctx));
+  await Promise.all(waits);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].traceId, traceId);
+  assert.equal(sent[1].errorCode, 'QUEUE_CONSUMER_FAILED');
+  assert.doesNotMatch(JSON.stringify(sent), /alice|hanako|12345/);
+});
+
+test('observability gate names personal data in logs, unmasked sends and empty catches, and passes structured logs', () => {
+  const kinds = (file, source) => scanObservability(file, source).map((row) => row.kind);
+  assert.deepEqual(kinds('src/a.js', "console.log('user', user.email);"), ['OBS-PII-LOG']);
+  assert.deepEqual(kinds('lib/a.dart', "debugPrint('failed: $e');"), ['OBS-RAW-ERROR-LOG']);
+  assert.deepEqual(kinds('src/a.js', 'Sentry.captureException(error);'), ['OBS-UNMASKED-SEND']);
+  assert.deepEqual(kinds('src/a.js', 'try { save(); } catch {}'), ['OBS-EMPTY-CATCH']);
+  assert.deepEqual(kinds('src/a.js', "logger.error('lesson.load_failed', { error, count: 3, traceId });"), []);
+  assert.deepEqual(loadObservabilityGuard({}), { guard: null, errors: [] });
 });
 
 test('v1.8.0 BX-182 auto-dispatch (main/dev), PR comment formatter, and E2E security review-lint modules work cleanly', async (t) => {
