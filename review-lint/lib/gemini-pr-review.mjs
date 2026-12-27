@@ -4,11 +4,14 @@ import {
   DEFAULT_GEMINI_MAX_INPUT_BYTES,
   DEFAULT_GEMINI_MAX_USD,
   liveDecisionTransport,
-  runDecisions
+  runDecisions,
+  sumUsage
 } from './gemini-decisions.mjs';
 import { reviewRequestEvidence } from './pr-review-evidence.mjs';
 import { hash, LintError } from './util.mjs';
 import { RULES } from './rules.mjs';
+
+export { liveDecisionTransport };
 
 const COMPACT_REFERENCE_THRESHOLD = 24;
 const SINGLE_REQUEST_TIMEOUT_MS = 60000;
@@ -79,6 +82,52 @@ function hunkReferences(file, patch) {
   );
 }
 
+/** What the provider receives for one planned request: the shared context, and one item with its questions per file. */
+function geminiJob({ body, items: files }, { locations, version, threshold, diagnose }) {
+  const payload = JSON.parse(body.input.at(-1).content[0].text);
+  const context = {
+    defensiveReview:
+      'Classify the supplied change only. Do not produce exploit code, reproduce attacks, execute commands, or contact any target.',
+    rubric: body.input.slice(0, -1).flatMap((message) => message.content.map((part) => part.text)),
+    supportingContracts: payload.supportingContracts,
+    unavailableContext: payload.unavailableContext,
+    ...(payload.unaskedChanges ? { unaskedChanges: payload.unaskedChanges } : {})
+  };
+  const items = files.map((file) => {
+    const item = {
+      id: file.file,
+      version,
+      threshold,
+      data: payload.evidence.find((e) => e.id === file.id),
+      references: hunkReferences(file.file, file.patch),
+      criteria: body.questions
+        .filter((q) => q.name.startsWith(file.id + '_'))
+        .map((q) => {
+          const rule = locations.get(q.name).rule;
+          return {
+            name: rule,
+            instructions: q.instructions + (diagnose ? '' : ' ' + RULES[rule].title),
+            choices: Object.fromEntries(
+              q.choices.map((c) => [c.value, c.description || (!diagnose && RULES[rule][c.value]) || c.value])
+            )
+          };
+        })
+    };
+    // A choice has at most 255 options, including the explicit unknown.
+    if (Object.keys(item.references).length > 254)
+      throw new LintError('evidence_limit', 'Changed file exceeds the line citation limit');
+    return item;
+  });
+  return { context, items };
+}
+
+/** Size of a planned request as it will be sent, so that the planner does not leave a remainder to a request of its own. */
+export const geminiRequestBytes = ({ gemini, base, head, policy, locations, diagnose = false }) => (request) => {
+  const version = [gemini.prNumber, base, head, '0'.repeat(64)].join('/');
+  const { context, items } = geminiJob(request, { locations, version, threshold: policy.confidenceThreshold, diagnose });
+  return decisionPlan(gemini.scope, items, context).bytes;
+};
+
 export async function reviewGeminiPlan({
   gemini,
   base,
@@ -90,7 +139,8 @@ export async function reviewGeminiPlan({
   skipped,
   diagnose = false,
   docs = [],
-  docsMissing = []
+  docsMissing = [],
+  reused = { checked: [], uncertainty: [] }
 }) {
   const { scope, prNumber } = gemini;
   if (scope?.purpose !== 'code_review' || !Number.isSafeInteger(prNumber) || prNumber < 1)
@@ -101,38 +151,10 @@ export async function reviewGeminiPlan({
   const maxInputBytes = Math.min(gemini.maxInputBytes, policy.limits.maxRequestBytes, DEFAULT_GEMINI_MAX_INPUT_BYTES);
   const maxUsd = Math.min(gemini.maxUsd, policy.limits.maxCostUsd, DEFAULT_GEMINI_MAX_USD);
   for (const [requestIndex, { body, items: files }] of requests.entries()) {
-    const payload = JSON.parse(body.input.at(-1).content[0].text);
-    const context = {
-      defensiveReview:
-        'Classify the supplied change only. Do not produce exploit code, reproduce attacks, execute commands, or contact any target.',
-      rubric: body.input.slice(0, -1).flatMap((message) => message.content.map((part) => part.text)),
-      supportingContracts: payload.supportingContracts,
-      unavailableContext: payload.unavailableContext
-    };
+    const job = geminiJob({ body, items: files }, { locations, version, threshold: policy.confidenceThreshold, diagnose });
+    const { context } = job;
     let items = [];
-    for (const file of files) {
-      const item = {
-        id: file.file,
-        version,
-        threshold: policy.confidenceThreshold,
-        data: payload.evidence.find((e) => e.id === file.id),
-        references: hunkReferences(file.file, file.patch),
-        criteria: body.questions
-          .filter((q) => q.name.startsWith(file.id + '_'))
-          .map((q) => {
-            const rule = locations.get(q.name).rule;
-            return {
-              name: rule,
-              instructions: q.instructions + (diagnose ? '' : ' ' + RULES[rule].title),
-              choices: Object.fromEntries(
-                q.choices.map((c) => [c.value, c.description || (!diagnose && RULES[rule][c.value]) || c.value])
-              )
-            };
-          })
-      };
-      // A choice has at most 255 options, including the explicit unknown.
-      if (Object.keys(item.references).length > 254)
-        throw new LintError('evidence_limit', 'Changed file exceeds the line citation limit');
+    for (const item of job.items) {
       const combined = decisionPlan(scope, [...items, item], context);
       if (items.length && (combined.bytes > maxInputBytes || Object.keys(combined.body.questions).length > 1000)) {
         jobs.push({ context, items, requestIndex: requestIndex + 1 });
@@ -150,8 +172,8 @@ export async function reviewGeminiPlan({
     plans.reduce((s, p) => s + p.bytes + 512, 0) > policy.limits.maxInputTokens
   )
     throw new LintError('request_budget', 'Gemini requests exceed authorized review limits');
-  const checked = [],
-    uncertainty = [],
+  const checked = [...reused.checked],
+    uncertainty = [...reused.uncertainty],
     operationalUncertainty = [],
     jobIds = [];
   const deadline = Date.now() + gemini.timeoutMs;
@@ -269,7 +291,7 @@ export async function reviewGeminiPlan({
           inputDigest: item.inputDigest
         };
         if (['compliant', 'violation'].includes(finding.choice)) checked.push(entry);
-        else uncertainty.push({ ...entry, reason: 'insufficient_context' });
+        else uncertainty.push({ ...entry, reason: 'insufficient_context', leaning: finding.leaning });
       }
     }
   }
@@ -290,6 +312,8 @@ export async function reviewGeminiPlan({
     head,
     diffDigest,
     requests: jobs.length,
+    reused: reused.checked.length + reused.uncertainty.length,
+    usage: sumUsage(receipts.map((receipt) => receipt.usage)),
     jobIds,
     files: evidence.length,
     coverage: requests.flatMap((r) =>

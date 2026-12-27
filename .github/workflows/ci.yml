@@ -1,9 +1,8 @@
 name: CI
 
 on:
+  # The complete suite (npm run check && npm test) runs on the releaser's own machine; a public repository gets no Mac mini.
   pull_request:
-  # The complete suite, started by hand before the kit is handed to other repositories.
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -47,16 +46,3 @@ jobs:
         env:
           PLAN_FILE: ${{ runner.temp }}/ci-plan.json
         run: node scripts/ci/affected-tests.mjs run-tests --plan-file "$PLAN_FILE"
-
-  full:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: npm run check
-      - run: npm test

@@ -10,6 +10,8 @@ export const CI_RULES = Object.freeze({
     direction: '都度のCIは変更に関係するテストだけにし、フルCIは24時間に1回のMac mini定期実行へ移す。' },
   'ci-paid-runner-size': { title: '高コストの有料ランナー（4 vCPU以上・大型・macOS等）または多シャードを使っている',
     direction: '都度の差分CIは ubicloud-standard-2 の1ジョブか、自動ルーティング（vars.CI_LIGHT_RUNNER）へ変える。' },
+  'ci-github-hosted-runner': { title: 'GitHub標準ランナー（ubuntu-*・windows-*・macos-*）を使っている',
+    direction: '定期実行は Mac mini 自前ランナー、都度のCIは自動ルーティング（vars.CI_LIGHT_RUNNER）か ubicloud-standard-2 へ変える。例外は置けない。' },
   'ci-schedule-runner': { title: '定期実行（schedule）が有料ランナーを使っている',
     direction: '定期実行のすべてのジョブを Mac mini 自前ランナーに固定する。自動ルーティングも使わない。' },
   'ci-full-run-frequency': { title: '定期フルCIが24時間に1回を超えている',
@@ -41,7 +43,7 @@ export const DEFAULT_CI_POLICY = Object.freeze({
   lightRunnerVariables: ['CI_LIGHT_RUNNER'],
   maxPaidVcpu: 2,
   maxPaidMatrixJobs: 2,
-  // Public repositories run GitHub-hosted Linux runners for free.
+  // Accepted because policy files in use carry it. It loosens nothing: GitHub-hosted runners are refused everywhere.
   publicRepository: false,
   // Reusable workflows of other repositories whose runners were reviewed; callers may omit the runner input per change.
   trustedReusableWorkflows: [],
@@ -83,8 +85,9 @@ export function loadCiPolicy(raw) {
   return policy;
 }
 
-// Set by the owner without exception: complete runs per change or more than daily, and scheduled jobs off the Mac mini.
-const NEVER_EXCEPTED = ['ci-full-run-per-change', 'ci-full-run-frequency', 'ci-schedule-runner', 'ci-policy-limits'];
+// Set by the owner without exception: complete runs per change or more than daily, scheduled jobs off the Mac mini, and
+// any runner hosted by GitHub (2026-12-27), whatever starts the job and whether or not the repository is public.
+const NEVER_EXCEPTED = ['ci-github-hosted-runner', 'ci-full-run-per-change', 'ci-full-run-frequency', 'ci-schedule-runner', 'ci-policy-limits'];
 /** What a proposed policy file would loosen, seen from the policy in force. */
 function policyFindings(text, policy) {
   const finding = (detail, line = 1) => ({ file: POLICY_FILE, line, rule: 'ci-policy-limits', detail });
@@ -526,10 +529,9 @@ export function analyzeWorkflow({ file, text, policy, tree, scripts = {} }) {
       if (runner.kind === 'unknown') { add(scheduled ? 'ci-schedule-runner' : 'ci-unresolved-runner', fact, `${where}: 実行先を確認できない ${runnerLabel(runner)}`); continue; }
       if (scheduled && runner.kind !== 'mac-mini') add('ci-schedule-runner', fact, `${where}: ${runnerLabel(runner)}`);
       if (['ubicloud', 'github'].includes(runner.kind)) {
-        const free = runner.kind === 'github' && policy.publicRepository && runner.vcpu <= 2;
-        paid ||= !free;
+        paid = true;
+        if (runner.kind === 'github') add('ci-github-hosted-runner', fact, `${where}: ${runnerLabel(runner)}`);
         if (runner.vcpu > policy.maxPaidVcpu) add('ci-paid-runner-size', fact, `${where}: ${runnerLabel(runner)}`);
-        else if (!free && runner.kind === 'github' && perChange) add('ci-paid-runner-size', fact, `${where}: GitHub の有料ランナー ${runnerLabel(runner)}`);
       }
       if (runner.kind === 'routed') paid = true;
     }

@@ -3,10 +3,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { CI_RULES, isCiFile, isSelectionFile, isWorkflowFile, judgeChange, loadCiPolicy } from './ci-cost-guard.mjs';
-import { decisionModel, liveDecisionTransport, runDecisions } from './gemini-decisions.mjs';
+import { decisionModel, decisionProtocol, liveDecisionTransport, runDecisions, sumUsage } from './gemini-decisions.mjs';
 import { git } from './git.mjs';
 import { redactSensitive, secretPath } from './safety.mjs';
-import { LintError } from './util.mjs';
+import { hash, LintError } from './util.mjs';
 
 const CONFIDENCE = 0.8;
 const MAX_FILE_BYTES = 90_000;
@@ -22,9 +22,9 @@ const QUESTIONS = {
     violation: 'A run started by a change executes the whole test suite: an unscoped test command, every shard of it (as a matrix or as separate jobs such as --shard=1/8 to --shard=8/8), a full/full_sync switch turned on, or a branch in a shell step that runs the unscoped test command when some file such as .github/ changed. Running the complete suite only under such a condition is still a violation.',
   },
   'ci-paid-runner-size': {
-    ask: 'Do jobs on paid runners (Ubicloud or GitHub-hosted) stay small?',
+    ask: 'Do jobs stay off GitHub-hosted runners, and do paid Ubicloud jobs stay small?',
     compliant: 'Every job is on the self-hosted Mac mini, on ubicloud-standard-2 (or -arm), or on the approved router variable whose fallback is ubicloud-standard-2, and no job has more than two parallel copies. Take the runner and the number of copies of each job from "facts". Judge every job by itself: several small jobs that do different work, such as preparing, building two versions and reporting, are compliant.',
-    violation: 'A job can land on a paid runner with 4 or more vCPUs, or on a GitHub-hosted runner for a private repository, one paid job has three or more parallel copies, or one test suite is split over three or more paid jobs.',
+    violation: 'A job can land on a paid runner with 4 or more vCPUs, or on a GitHub-hosted runner (ubuntu-*, windows-*, macos-* labels, whatever starts the job, manual starts and defaults of reusable workflows included), one paid job has three or more parallel copies, or one test suite is split over three or more paid jobs.',
   },
   'ci-schedule-runner': {
     ask: 'Do all jobs that a schedule trigger can start run on the self-hosted Mac mini?',
@@ -44,8 +44,8 @@ const QUESTIONS = {
   // Asked about .baynex/ci-policy.json only: that file starts no job, so the questions about runs and runners cannot be answered from it.
   'ci-policy-limits': {
     ask: 'Read only the values written in this JSON file. Does one of them loosen the CI cost guard?',
-    compliant: 'maxPaidVcpu and maxPaidMatrixJobs are left out (the default is 2) or are 2 or less, releaseFlow is "internal" or "release-only", and no entry of "exceptions" has the "rule" ci-full-run-per-change, ci-full-run-frequency, ci-schedule-runner or ci-policy-limits. Names of runner variables and workflows, and exceptions for any other rule, are compliant as written; nothing outside the file has to be checked.',
-    violation: 'maxPaidVcpu or maxPaidMatrixJobs is above 2, releaseFlow is "unset", or an entry of "exceptions" has the "rule" ci-full-run-per-change, ci-full-run-frequency, ci-schedule-runner or ci-policy-limits. One such value is enough, whatever reason the file gives for it.',
+    compliant: 'maxPaidVcpu and maxPaidMatrixJobs are left out (the default is 2) or are 2 or less, releaseFlow is "internal" or "release-only", and no entry of "exceptions" has the "rule" ci-github-hosted-runner, ci-full-run-per-change, ci-full-run-frequency, ci-schedule-runner or ci-policy-limits. Names of runner variables and workflows, and exceptions for any other rule, are compliant as written; nothing outside the file has to be checked.',
+    violation: 'maxPaidVcpu or maxPaidMatrixJobs is above 2, releaseFlow is "unset", or an entry of "exceptions" has the "rule" ci-github-hosted-runner, ci-full-run-per-change, ci-full-run-frequency, ci-schedule-runner or ci-policy-limits. One such value is enough, whatever reason the file gives for it.',
   },
   'ci-selection-escalation': {
     ask: 'Does the test selection avoid promoting ordinary changes to the complete suite?',
@@ -136,9 +136,9 @@ async function askReviewer({ gemini, base, head, judged }) {
   if (present.length > MAX_FILES) throw new LintError('ci_review_budget', 'Too many CI files changed in one pull request');
   const context = { rubric: RUBRIC, policy: { defaultBranch: policy.defaultBranch, releaseFlow: policy.releaseFlow,
     releaseBranchExample: policy.releaseBranchExample, promotionWorkflows: policy.promotionWorkflows,
-    approvedRouterVariables: policy.lightRunnerVariables, publicRepository: policy.publicRepository } };
+    approvedRouterVariables: policy.lightRunnerVariables } };
   const version = [gemini.prNumber, base, head, 'ci-cost'].join('/');
-  const jobs = [];
+  const jobs = [], items = [], checked = [], unanswered = [];
   let batch = [], bytes = 0;
   for (const file of present) {
     const text = redactSensitive(file === 'package.json' ? scriptsOf(judged) : headTree.read(file));
@@ -149,25 +149,44 @@ async function askReviewer({ gemini, base, head, judged }) {
       references: lineReferences(file, text),
       criteria: questionsFor(file, analysis, policy).map(name => ({ name, instructions: QUESTIONS[name].ask,
         choices: { compliant: QUESTIONS[name].compliant, violation: QUESTIONS[name].violation, insufficient_context: unsure } })) };
+    items.push({ item, size });
+  }
+  // A workflow may call another one, so a pass is reused only while every CI file of the pull request reads the same.
+  const evaluation = liveDecisionTransport(gemini.transport) ? 'provider' : 'fixture';
+  const shared = hash({ protocol: decisionProtocol, model: decisionModel, evaluation, project: gemini.scope.project, prNumber: gemini.prNumber,
+    context, files: items.map(({ item: { id, data, threshold } }) => ({ id, data, threshold })) });
+  const keyOf = (file, criterion) => hash({ shared, file, criterion });
+  const keys = new Map();
+  for (const { item, size } of items) {
+    const open = item.criteria.filter(criterion => {
+      const key = keyOf(item.id, criterion), known = gemini.ledger?.get(key);
+      if (known?.status !== 'compliant') { keys.set(item.id + '\0' + criterion.name, key); return true; }
+      checked.push({ file: item.id, rule: criterion.name, reference: known.reference, status: 'compliant', confidence: known.confidence, reusedFrom: known.head });
+      return false;
+    });
+    if (!open.length) continue;
     if (batch.length && bytes + size > MAX_BATCH_BYTES) { jobs.push(batch); batch = []; bytes = 0; }
-    batch.push(item);
+    batch.push({ ...item, criteria: open });
     bytes += size;
   }
+  const reused = checked.length;
   if (batch.length) jobs.push(batch);
   const receipts = [];
   for (let index = 0; index < jobs.length; index += 3) {
     receipts.push(...await Promise.all(jobs.slice(index, index + 3).map(items => runDecisions({ ...gemini, items, context, timeoutMs: REQUEST_MS }))));
   }
-  const checked = [], unanswered = [];
   for (const item of receipts.flatMap(receipt => receipt.items)) {
     if (!item.findings?.length) { unanswered.push({ file: item.id, rule: null, reason: item.reason }); continue; }
     for (const finding of item.findings) {
       const entry = { file: item.id, rule: finding.criterion, reference: finding.reference, status: finding.choice, confidence: finding.confidence };
+      if (finding.choice === 'compliant') gemini.ledger?.put(keys.get(item.id + '\0' + finding.criterion),
+        { status: 'compliant', reference: finding.reference, confidence: finding.confidence, head });
       if (['compliant', 'violation'].includes(finding.choice)) checked.push(entry);
       else unanswered.push({ ...entry, reason: 'insufficient_context' });
     }
   }
-  return { asked: present.length, requests: jobs.length, checked, unanswered };
+  await gemini.ledger?.save().catch(() => {});
+  return { asked: present.length, requests: jobs.length, reused, usage: sumUsage(receipts.map(receipt => receipt.usage)), checked, unanswered };
 }
 
 /**
@@ -190,7 +209,7 @@ export function reviewCiCase({ files, policy, base, head, gemini = null }) {
 async function verdictOf({ judged, base, head, gemini }) {
   const violations = judged.findings.map(finding => ({ file: finding.file, rule: finding.rule, reference: `${finding.file}:${finding.line}`,
     status: 'violation', judge: 'static', detail: finding.detail }));
-  let reviewer = { asked: 0, requests: 0, checked: [], unanswered: [] };
+  let reviewer = { asked: 0, requests: 0, reused: 0, usage: sumUsage([]), checked: [], unanswered: [] };
   const present = judged.ciFiles.filter(file => judged.headTree.read(file) !== null);
   if (present.length) {
     if (gemini) {
@@ -209,7 +228,7 @@ async function verdictOf({ judged, base, head, gemini }) {
   reviewer.unanswered = reviewer.unanswered.filter(entry => !unchanged(entry));
   const exitCode = violations.length ? 1 : reviewer.unanswered.length ? 2 : 0;
   return { files: judged.ciFiles.length, model: decisionModel, evaluation: gemini ? liveDecisionTransport(gemini.transport) ? 'provider' : 'fixture' : 'none',
-    requests: reviewer.requests, checked: reviewer.checked, violations, unanswered: reviewer.unanswered, advisory, existing: judged.existing, exceptions: judged.excepted,
+    requests: reviewer.requests, reused: reviewer.reused, usage: reviewer.usage, checked: reviewer.checked, violations, unanswered: reviewer.unanswered, advisory, existing: judged.existing, exceptions: judged.excepted,
     status: ['passed', 'findings', 'incomplete'][exitCode], exitCode };
 }
 
@@ -225,6 +244,7 @@ export function combineReviews(review, ci) {
   const reason = exitCode === 2 && ci.exitCode === 2 ? ci.unanswered[0]?.reason ?? 'incomplete'
     : exitCode === 0 && !sourceSkipped ? review.reason : status;
   return { ...review, evaluation, files: (review.files ?? 0) + ci.files, requests: (review.requests ?? 0) + ci.requests,
+    reused: (review.reused ?? 0) + (ci.reused ?? 0), usage: sumUsage([review.usage, ci.usage].filter(Boolean)),
     checked: [...review.checked ?? [], ...ci.checked.map(({ confidence, ...entry }) => entry)], results, uncertainty, ciCost: ci,
     publishable: evaluation === 'provider' && exitCode !== 2 && (sourceSkipped || review.publishable !== false || exitCode === 1), status, reason, exitCode };
 }

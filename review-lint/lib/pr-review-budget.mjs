@@ -7,7 +7,7 @@ export const MAX_COST_USD = 0.5;
 
 // Return the final provider payloads together with the manifest of the evidence
 // each contains. Throw before any transport call if a complete plan cannot fit.
-export function planReviewRequests({ policy, evidence, expandedEvidence, questions, context, requested, makeBody }) {
+export function planReviewRequests({ policy, evidence, expandedEvidence, questions, context, requested, makeBody, measure = null }) {
   const { limits, pricing } = policy;
   const bytes = Math.min(MAX_REQUEST_BYTES, limits.maxRequestBytes);
   const cost = Math.min(MAX_COST_USD, limits.maxCostUsd);
@@ -18,7 +18,9 @@ export function planReviewRequests({ policy, evidence, expandedEvidence, questio
     const missing = [...context.missing, ...optional.filter(item => !selected.includes(item))
       .map(({ file }) => ({ file, reason: 'request_budget' }))];
     const body = makeBody(items, questions, { selected, missing });
-    return { body, items, selected, missing, estimate: requestEstimate(body, pricing) };
+    const estimate = requestEstimate(body, pricing);
+    // The provider may take the request in another shape: the size limit applies to what is really sent.
+    return { body, items, selected, missing, estimate: measure ? { ...estimate, bytes: measure({ body, items }) } : estimate };
   }
   function fitsRequest({ estimate }) {
     return estimate.bytes <= bytes;

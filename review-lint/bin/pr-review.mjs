@@ -10,7 +10,7 @@ try {
     import('../lib/git.mjs'), import('../lib/prompt.mjs'), import('../lib/pr-context.mjs'),
     import('../lib/pr-context-request.mjs'), import('../lib/pr-review-budget.mjs'), import('../lib/review-layers.mjs'),
     import('../lib/rules.mjs'), import('../lib/safety.mjs'), import('../lib/util.mjs'), import('../lib/parser.mjs'),
-    import('../lib/related-tests.mjs'), import('../lib/ci-cost-review.mjs'),
+    import('../lib/related-tests.mjs'), import('../lib/review-reuse.mjs'), import('../lib/ci-cost-review.mjs'),
   ]);
   const [{ reviewErrorRecord, reviewLogRecord }] = modules;
   if (typeof reviewErrorRecord !== 'function' || typeof reviewLogRecord !== 'function') throw new TypeError('Missing review formatter');
@@ -27,11 +27,11 @@ const regular = mode => ['000000', '100644', '100755'].includes(mode);
 export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null, withholdCredentials = false }) {
   const [
     { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy },
-    { createTransport, validateResponse }, , { reviewGeminiPlan }, , { git }, { stablePrefix },
+    { createTransport, validateResponse }, , { geminiRequestBytes, liveDecisionTransport, reviewGeminiPlan }, , { git }, { stablePrefix },
     { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
     { MAX_DIFF_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
     { generatedPath, matches, redactSensitive, secretPath, sensitiveText }, { LintError }, { sourceExtension },
-    { relatedTestChanges },
+    { relatedTestChanges }, { changeLinks, judgmentKeys, unaskedChanges },
   ] = reviewModules;
   if (![base, head].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
     throw new LintError('invalid_revision', 'Expected immutable base and head commits');
@@ -113,13 +113,54 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   prefix.input[0].content.push({ type: 'input_text', text: 'Consider the actual layer responsibilities. Judge the resulting code: minus lines are removed, plus lines take effect. For each file compare each hunkVersions.base with hunkVersions.head when supplied. The head is the code under review. Follow referencedContracts for visible imports; evaluate observable effects on callers and persisted data. Judge visible direct effects even when unrelated callers are absent. A rule about an absent extension or interface does not require inventing one. Other lines and supplied contracts are supporting evidence. relatedTests holds the added lines of changed tests that belong to the file. <redacted-credential-literal> replaces a credential-shaped literal before sending: treat it as a hard-coded credential in product code, and as a synthetic value in tests, fixtures and detection patterns. Use insufficient_context when the relevant contract is missing.' });
   const ruleTitles = Object.fromEntries(policy.rules.map(id => [id, RULES[id].title]));
   prefix.input[0].content.push({ type: 'input_text', text: 'Rule titles by identifier: ' + JSON.stringify(ruleTitles) });
+  // An answer the reviewer already gave for this very input is not paid for again: a pass stays a pass and a doubt stays
+  // reported as a doubt. A violation, a doubt leaning to one, and every doubt of a run without a verdict are asked again.
+  const ledger = diagnose ? null : gemini?.ledger;
+  const reused = { checked: [], uncertainty: [] };
+  let asked = questions, askedEvidence = evidence, askedExpanded = expandedEvidence, unasked = null, keys = null;
+  if (ledger) {
+    const headText = file => { try { return git(repo, ['show', `${head}:${file}`]); } catch { return ''; } };
+    const links = changeLinks(evidence.map(({ file }) => ({ file, text: headText(file) })));
+    keys = judgmentKeys({ evidence, questions, locations, links, threshold: policy.confidenceThreshold,
+      trusted: prefix.input.flatMap(message => message.content.map(part => part.text)), context: { ...context, docsMissing },
+      scope: { project: gemini.scope.project, rubric: gemini.scope.rubric, prNumber, evaluation: liveDecisionTransport(gemini.transport) ? 'provider' : 'fixture' } });
+    asked = questions.filter(({ name }) => {
+      const known = ledger.get(keys.get(name));
+      const list = { compliant: reused.checked, unknown: reused.uncertainty, insufficient_context: reused.uncertainty }[known?.status];
+      list?.push({ ...known, ...locations.get(name) });
+      return !list;
+    });
+    const open = new Set(asked.map(({ name }) => locations.get(name).file));
+    askedEvidence = evidence.filter(({ file }) => open.has(file));
+    askedExpanded = expandedEvidence.filter(({ file }) => open.has(file));
+    if (open.size && open.size < evidence.length) {
+      unasked = unaskedChanges({ evidence, asked: open, links });
+      if (unasked.length) prefix.input[0].content.push({ type: 'input_text', text: 'unaskedChanges holds other changes of the same pull request that need no answer now. Use them as supporting evidence for the files under review.' });
+    }
+  }
   const makeBody = (evidence, questions, context) => ({ model: policy.model, input: [...prefix.input, { role: 'user', content: [
-    { type: 'input_text', text: JSON.stringify({ evidence: evidence.map(item => ({ ...item, referencedContracts: referencedContracts(item, context.selected) })), supportingContracts: context.selected, unavailableContext: [...docsMissing, ...context.missing] }) }] }], questions,
+    { type: 'input_text', text: JSON.stringify({ evidence: evidence.map(item => ({ ...item, referencedContracts: referencedContracts(item, context.selected) })), supportingContracts: context.selected, unavailableContext: [...docsMissing, ...context.missing], ...(unasked?.length ? { unaskedChanges: unasked } : {}) }) }] }], questions,
     prompt_cache_key: prefix.key, prompt_cache_options: { mode: 'explicit', ttl: '30m' } });
   if (diagnose) prefix.input[0].content.push({ type: 'input_text', text: evidenceDiagnosticInstruction });
-  const reviewQuestions = diagnose ? evidenceQuestions(questions) : questions;
-  const requests = planReviewRequests({ policy, evidence, expandedEvidence, questions: reviewQuestions, context, requested, makeBody });
-  if (gemini) return reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped, diagnose, docs, docsMissing });
+  const reviewQuestions = diagnose ? evidenceQuestions(questions) : asked;
+  const requests = !asked.length ? [] : planReviewRequests({ policy, evidence: askedEvidence, expandedEvidence: askedExpanded, questions: reviewQuestions, context, requested, makeBody,
+    ...(gemini ? { measure: geminiRequestBytes({ gemini, base, head, policy, locations, diagnose }) } : {}) });
+  if (gemini) {
+    const result = await reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped, diagnose, docs, docsMissing, reused });
+    if (ledger) {
+      const settled = new Map([...result.checked.filter(entry => entry.status === 'compliant'),
+        ...(result.exitCode === 2 ? [] : result.uncertainty).filter(entry => entry.rule && entry.leaning !== 'violation')]
+        .map(entry => [entry.file + '\0' + entry.rule, entry]));
+      for (const { name } of asked) {
+        const { file, rule } = locations.get(name), entry = settled.get(file + '\0' + rule);
+        if (entry) ledger.put(keys.get(name), { status: entry.status, reference: entry.reference, reusedFrom: head,
+          ...(entry.status === 'compliant' ? {} : { reason: entry.reason, leaning: entry.leaning }) });
+      }
+      // Losing the ledger only costs a full review next time.
+      await ledger.save().catch(() => {});
+    }
+    return result;
+  }
   const send = transport === undefined ? createTransport() : transport;
   const answers = [];
   // Every planned file must receive all validated answers before reporting the
@@ -209,6 +250,9 @@ if (invokedAsCli && reviewModules) {
       process.exitCode = result.exitCode;
     } else if (explicitProvider === 'gemini' || result.provider === 'gemini-decisions') {
       console.log(JSON.stringify(result));
+      // One short line: the full result of a large pull request does not survive in the job log.
+      console.error(JSON.stringify({ event: 'decisions_review_usage', prNumber: result.prNumber, head: result.head, status: result.status, files: result.files,
+        requests: result.usage?.requests ?? 0, inputTokens: result.usage?.inputTokens ?? null, cachedTokens: result.usage?.cachedTokens ?? null, verdicts: result.checked?.length ?? 0, reused: result.reused ?? 0 }));
       process.exitCode = result.publishable === false ? 2 : result.exitCode;
     } else {
       console.log(JSON.stringify(reviewLogRecord(result)));

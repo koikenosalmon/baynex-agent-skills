@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   analyze-and-test:
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +48,7 @@ jobs:
   android-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
     needs: [analyze-and-test]
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

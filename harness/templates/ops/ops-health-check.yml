@@ -2,7 +2,7 @@ name: Ops Automation Gate & Health Probe
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'release*']
   schedule:
     # Twice-daily lightweight health probe & dependency audit (UTC)
     - cron: '15 0,12 * * *'
@@ -19,7 +19,7 @@ jobs:
   ops-gate:
     name: Minimal quality & ops safety gate
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +45,8 @@ jobs:
   scheduled-health-and-audit:
     name: Synthetic health probe & dependency audit
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    # Scheduled jobs stay on the Mac mini. Replace the last label with the one of this repository's runner.
+    runs-on: [self-hosted, macOS, ARM64, mac-mini-REPOSITORY]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createGeminiDecisionTransport, DEFAULT_GEMINI_MAX_INPUT_BYTES, DEFAULT_GEMINI_MAX_USD } from './gemini-decisions.mjs';
+import { openReviewLedger } from './review-ledger.mjs';
 import { LintError } from './util.mjs';
 
 async function resolveOutsideCheckout(targetPath, repo) {
@@ -27,6 +28,13 @@ async function resolveOutsideCheckout(targetPath, repo) {
       cursor = parent;
     }
   }
+}
+
+/** The ledger the trusted workflow hands to this step, signed with the key only this step holds. Null: judge everything. */
+export async function ledgerFromEnvironment(env, options = {}) {
+  const secret = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
+  const file = typeof env.DECISIONS_LEDGER_PATH === 'string' ? env.DECISIONS_LEDGER_PATH.trim() : '';
+  return secret && file ? openReviewLedger({ ...options, file: path.resolve(file), secret }) : null;
 }
 
 // Live PR review binding for trusted workflow execution. Requires an explicit
@@ -63,6 +71,7 @@ export async function loadPrLive(env, repo) {
     rubric: 'pr-v1'
   };
   return {
+    ledger: await ledgerFromEnvironment(env),
     scope,
     prNumber,
     stateDir,
