@@ -254,6 +254,16 @@ jobs:
             -f context='Decisions code diff review' -f state="$STATE" -f description="$DESCRIPTION" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
+      # A save that fails only prints a warning. After the verdict is published, so this turns the run red but stops no review.
+      - name: Check that the next push will find the verdicts
+        if: always() && steps.evaluate.outcome != 'skipped' && hashFiles('decisions-ledger/code.json') != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/decisions-ledger
+          key: decisions-ledger-code-${{ steps.select.outputs.number }}-${{ github.run_id }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
       - name: Diagnose missing review evidence
         if: inputs.diagnose-evidence && steps.select.outputs.head != ''
         working-directory: target-repo

@@ -5,6 +5,7 @@ import {
   DEFAULT_GEMINI_MAX_USD,
   liveDecisionTransport,
   runDecisions,
+  sumUsage,
 } from './gemini-decisions.mjs';
 import {
   E2E_SECURITY_RUBRIC,
@@ -170,6 +171,7 @@ export async function reviewE2ESecurityBundles({
     await runDecisions({
       ...gemini,
       ...job,
+      remember: gemini.ledger,
       maxInputBytes,
       maxUsd,
       timeoutMs: remainingTimeout(),
@@ -290,6 +292,7 @@ export async function reviewE2ESecurityBundles({
     uncertainty,
     caseSummaries,
     requests: jobs.length,
+    usage: sumUsage(receipts.map((receipt) => receipt.usage)),
     jobIds,
   };
 }

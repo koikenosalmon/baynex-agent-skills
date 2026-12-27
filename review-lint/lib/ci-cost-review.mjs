@@ -185,7 +185,6 @@ async function askReviewer({ gemini, base, head, judged }) {
       else unanswered.push({ ...entry, reason: 'insufficient_context' });
     }
   }
-  await gemini.ledger?.save().catch(() => {});
   return { asked: present.length, requests: jobs.length, reused, usage: sumUsage(receipts.map(receipt => receipt.usage)), checked, unanswered };
 }
 
