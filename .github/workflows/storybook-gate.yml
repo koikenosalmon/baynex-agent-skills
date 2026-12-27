@@ -144,10 +144,10 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY" --json "$RUNNER_TEMP/storybook-captures/result.json"
 
       - uses: actions/upload-artifact@v4
-        if: always() && (steps.gate.outputs.verify == 'true' || inputs.publish)
+        if: failure() && (steps.gate.outputs.verify == 'true' || inputs.publish)
         with:
           name: storybook-captures
-          retention-days: 7
+          retention-days: 3
           if-no-files-found: ignore
           path: ${{ runner.temp }}/storybook-captures
 
