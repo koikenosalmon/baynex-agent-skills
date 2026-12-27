@@ -99,11 +99,15 @@ function geminiJob({ body, items: files }, { locations, version, threshold, diag
       version,
       threshold,
       data: payload.evidence.find((e) => e.id === file.id),
+      // Enough to point at the line of a violation that was already found.
+      citationData: { file: file.file, patch: file.patch, ...(file.hunkVersions ? { hunkVersions: file.hunkVersions } : {}) },
       references: hunkReferences(file.file, file.patch),
       criteria: body.questions
         .filter((q) => q.name.startsWith(file.id + '_'))
         .map((q) => {
           const rule = locations.get(q.name).rule;
+          if (q.defined) return { name: rule, defined: true, instructions: q.instructions, violation: RULES[rule].violation,
+            choices: Object.fromEntries(q.choices.map((c) => [c.value, c.description])) };
           return {
             name: rule,
             instructions: q.instructions + (diagnose ? '' : ' ' + RULES[rule].title),

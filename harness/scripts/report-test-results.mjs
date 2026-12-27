@@ -558,6 +558,7 @@ export async function reportTestResults({
     mappedSuites: suites.filter((s) => s.featureKeys.length > 0).length,
     unmappedSuites: suites.filter((s) => s.featureKeys.length === 0).length,
     shardCount: shards.length,
+    unmappedFiles: suites.filter((s) => s.featureKeys.length === 0).map((s) => s.suiteFile),
     unresolvedRuleTags: suites.flatMap((s) => (s.unresolvedRuleTags || []).map((id) => `${s.suiteFile}:${id}`)),
   };
 
@@ -601,6 +602,12 @@ export function assessTestSync(summary) {
   }
   if (summary.failedCases > 0) {
     findings.push({ code: 'test_failures', message: `失敗したテストが${summary.failedCases}件あります。` });
+  }
+  if (summary.unmappedFiles?.length > 0) {
+    findings.push({
+      code: 'unmapped_suites',
+      message: `どの機能にも属さないテストが${summary.unmappedFiles.length}ファイルあります。.baynex/spec-manifest.json の testGlobs へ登録してください: ${summary.unmappedFiles.slice(0, 10).join(', ')}`,
+    });
   }
   if (summary.specRulesCount > 0 && (summary.ruleLinksTotal ?? summary.ruleLinksWritten) === 0) {
     findings.push({

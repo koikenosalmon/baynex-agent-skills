@@ -146,9 +146,32 @@ jobs:
           path: ${{ github.workspace }}/decisions-ledger
           key: decisions-ledger-code-${{ steps.select.outputs.number }}-${{ github.run_id }}
           restore-keys: decisions-ledger-code-${{ steps.select.outputs.number }}-
+      - name: Take today's count of what the reviews cost
+        if: steps.select.outputs.head != '' && !inputs.diagnose-evidence
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/decisions-spend
+          key: decisions-spend-${{ github.run_id }}
+          restore-keys: decisions-spend-
+      # A stopped review is reported as "not evaluated": it blocks the merge and is never a pass.
+      - name: Stop when the day, the hour or this pull request has cost too much
+        id: spend
+        if: steps.select.outputs.head != '' && !inputs.diagnose-evidence
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.select.outputs.number }}
+          DECISIONS_SPEND_FILE: ${{ github.workspace }}/decisions-spend/rows.json
+          DECISIONS_DAY_STOP_TOKENS: ${{ vars.DECISIONS_DAY_STOP_TOKENS }}
+          DECISIONS_PR_STOP_TOKENS: ${{ vars.DECISIONS_PR_STOP_TOKENS }}
+        run: |
+          PR_LABELS=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.labels[].name] | join(",")' || true)
+          export PR_LABELS
+          node "$GITHUB_WORKSPACE/review-kit/harness/scripts/review-spend-cap.mjs" check
       - name: Review the base-to-head patch
         id: evaluate
-        if: steps.select.outputs.head != '' && !inputs.diagnose-evidence
+        if: steps.select.outputs.head != '' && !inputs.diagnose-evidence && !steps.spend.outputs.stop
         working-directory: target-repo
         env:
           BASE_SHA: ${{ steps.select.outputs.base }}
@@ -210,6 +233,22 @@ jobs:
           fi
           exit "$result"
 
+      - name: Add this review to today's count
+        if: always() && steps.evaluate.outcome != 'skipped' && steps.select.outputs.head != '' && !inputs.diagnose-evidence
+        continue-on-error: true
+        env:
+          PR_NUMBER: ${{ steps.select.outputs.number }}
+          DECISIONS_SPEND_FILE: ${{ github.workspace }}/decisions-spend/rows.json
+          DECISIONS_PR_RECEIPT_PATH: ${{ runner.temp }}/decisions-pr-receipt.json
+        run: node "$GITHUB_WORKSPACE/review-kit/harness/scripts/review-spend-cap.mjs" record
+      - name: Keep today's count for the next review
+        if: always() && steps.evaluate.outcome != 'skipped' && hashFiles('decisions-spend/rows.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ github.workspace }}/decisions-spend
+          key: decisions-spend-${{ github.run_id }}
+
       - name: Keep the verdicts for the next push
         if: always() && steps.evaluate.outcome != 'skipped' && hashFiles('decisions-ledger/code.json') != ''
         continue-on-error: true
@@ -223,7 +262,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.select.outputs.number }}
           STATE: ${{ steps.evaluate.outputs.state || 'error' }}
-          DESCRIPTION: ${{ steps.evaluate.outputs.description || (steps.evaluate.outputs.state == 'error' && 'No verified evaluation' || 'Decisions code diff review') }}
+          DESCRIPTION: ${{ steps.spend.outputs.stop || steps.evaluate.outputs.description || (steps.evaluate.outputs.state == 'error' && 'No verified evaluation' || 'Decisions code diff review') }}
           DECISIONS_PR_RECEIPT_PATH: ${{ runner.temp }}/decisions-pr-receipt.json
           DECISIONS_PR_COMMENT_PATH: ${{ runner.temp }}/decisions-pr-comment.md
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -248,7 +287,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.select.outputs.head }}
           STATE: ${{ steps.evaluate.outputs.state || 'error' }}
-          DESCRIPTION: ${{ steps.evaluate.outputs.description || (steps.evaluate.outputs.state == 'error' && 'No verified evaluation' || 'Decisions code diff review') }}
+          DESCRIPTION: ${{ steps.spend.outputs.stop || steps.evaluate.outputs.description || (steps.evaluate.outputs.state == 'error' && 'No verified evaluation' || 'Decisions code diff review') }}
         run: |
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent \
             -f context='Decisions code diff review' -f state="$STATE" -f description="$DESCRIPTION" \

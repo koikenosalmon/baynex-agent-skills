@@ -34,3 +34,18 @@ export async function loadPolicy(repo, configFile) {
   delete semantic.limits; delete semantic.pricing; delete semantic.$schema;
   return { policy, docs, docsMissing, policyHash: hash({ semantic, docs, docsMissing, rubric: RUBRIC_VERSION, parser: 'ast-grep-0.51.1/python-0.0.6/dart-0.0.7/selector-v1' }) };
 }
+
+/**
+ * The documents a pull request review needs, reduced to the sections the policy names; an empty list leaves a document out.
+ * A heading is matched by its start. When one no longer exists the whole document is sent: a renamed heading may cost
+ * tokens but must never hide a rule from the reviewer.
+ */
+export function sectionsOf(docs, wanted = {}) {
+  return docs.flatMap(doc => {
+    if (!Object.hasOwn(wanted, doc.file)) return [doc];
+    const parts = doc.text.split(/^(?=## )/m);
+    const found = wanted[doc.file].map(name => parts.find(part => part.startsWith('## ' + name)));
+    if (found.includes(undefined)) return [doc];
+    return found.length ? [{ file: doc.file, text: found.join('') }] : [];
+  });
+}

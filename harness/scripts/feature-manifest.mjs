@@ -4,6 +4,7 @@
 // featureKey resolution (90% directory globs + 10% inline tags), and sync via
 // GitHub Actions OIDC (`POST /api/ci/v1/feature-manifest`) or Work-Exec MCP.
 
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -361,6 +362,19 @@ export async function loadSpecIndexItems(absPath, manifest) {
   return { items, rulesCount, digest: sha256Hex(text) };
 }
 
+/** A file that holds tests, in any language the harness reads. */
+export const TEST_FILE_RE = /(?:\.(?:test|spec)\.(?:[cm]?[jt]sx?)|_test\.(?:dart|py|go)|(?:^|\/)test_[^/]*\.py)$/;
+
+/** Every tracked test file, or an empty list when this is not a Git checkout. */
+export function listTestFiles(cwd = process.cwd()) {
+  try {
+    return execFileSync('git', ['ls-files', '-z'], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\0').filter((file) => TEST_FILE_RE.test(file));
+  } catch {
+    return [];
+  }
+}
+
 export async function syncFeatureManifestToBaynex({
   manifestPath = DEFAULT_MANIFEST_PATH,
   cwd = process.cwd(),
@@ -389,6 +403,9 @@ export async function syncFeatureManifestToBaynex({
     commitSha: resolvedSha,
     manifest: { ...manifest, projectId: resolvedProjectId },
   };
+  const testFiles = listTestFiles(cwd);
+  // Without the list the server keeps the results of deleted test files, so an unreadable repository sends nothing.
+  if (testFiles.length > 0) payload.testFiles = testFiles;
   let specIndex = null;
   if (specIndexPath) {
     specIndex = await loadSpecIndexItems(resolve(cwd, specIndexPath), manifest);

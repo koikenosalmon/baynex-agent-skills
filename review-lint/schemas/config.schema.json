@@ -14,6 +14,8 @@
     "contextFiles": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
     "prReferencedContracts": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
     "prContextPaths": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "maxItems": 100, "uniqueItems": true },
+    "prReviewFormat": { "enum": ["full", "compact"] },
+    "prDocumentSections": { "type": "object", "maxProperties": 30, "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "maxItems": 50, "uniqueItems": true } },
     "conventions": { "type": "array", "items": { "type": "string", "maxLength": 5000 }, "maxItems": 100 },
     "layers": { "type": "array", "maxItems": 30, "items": { "type": "object", "additionalProperties": false, "required": ["name", "files", "allowImports"], "properties": { "name": { "type": "string" }, "files": { "$ref": "#/definitions/globs" }, "allowImports": { "$ref": "#/definitions/globs" } } } },
     "exceptions": { "type": "array", "maxItems": 100, "items": { "type": "object", "additionalProperties": false, "required": ["files", "rules", "reason"], "properties": { "files": { "$ref": "#/definitions/globs" }, "rules": { "type": "array", "items": { "type": "string" } }, "reason": { "type": "string", "minLength": 1 } } } },
