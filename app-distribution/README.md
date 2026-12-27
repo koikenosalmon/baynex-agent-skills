@@ -165,6 +165,28 @@ CI は既定で Flutter の `stable` 最新版を入れます。アプリが最�
 
 指定すると、Android / iOS の両ジョブがそのバージョンを `subosito/flutter-action` に渡します（`channel: stable` は維持）。未指定なら従来どおり `stable` の最新版です。`3.41` や `3.x` のような曖昧な指定は受け付けません。チームが Flutter をアップグレードしたときは、この値も更新してください。`bootstrap.mjs` を再実行しても値は保持されます。
 
+## dart-define を渡す（任意）
+
+既定では、ビルドに `--dart-define` を渡しません。必要なアプリだけ、caller の `with:` に `dart-defines: true` を加えます。
+
+```yaml
+    with:
+      dart-defines: true
+```
+
+次の値を 1 つの JSON にまとめ、`--dart-define-from-file` で Android と iOS のビルドへ渡します。同じキーは下の行が優先です。
+
+| 値 | 置き場所 |
+| --- | --- |
+| `RELEASE_SHA`、`APP_BUILD_NUMBER`、`APP_VERSION`（リリースブランチのみ） | 自動 |
+| 公開してよい値 | `apps.json` の各アプリの `dartDefines`（例: `"APP_ENV": "dev"`） |
+| 秘密値 | GitHub Secret `DART_DEFINES_JSON`（例: `{"SOME_TOKEN":"..."}`）。別オーナーの caller は明示マッピングにも加える |
+
+- 秘密値はコマンドの引数に出しません。JSON は権限 600 で作り、ビルドの終了時に削除します。
+- ログに出る `base64("KEY=値")` の形もマスクし、失敗時に保存する Android のログからも取り除きます。
+- `DART_DEFINES_JSON` には秘密値だけを入れます。8 文字以上の値はログ全体でマスクされます。
+- dart-define の値はアプリのバイナリから取り出せます。漏れても権限が限られる送信専用トークンなどに使います。
+
 ## iOS を自前の Mac で動かす
 
 iOS ジョブは既定で GitHub の `macos-latest` で動きます。自前の Mac（self-hosted runner）で動かすときは、呼び出し側で `ios-runs-on` に `runs-on` の JSON を渡します（任意）。
