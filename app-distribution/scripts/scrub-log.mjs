@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Redacts credentials from build logs in place before they are uploaded as a workflow artifact.
-//   scrub-log.mjs [--env NAME]... <file-or-directory>...
+//   scrub-log.mjs [--env NAME]... [--dart-defines-env NAME]... <file-or-directory>...
+// --dart-defines-env names a DART_DEFINES_JSON variable; each value is removed raw and as base64("KEY=value").
 // Values of the named environment variables (every line of a multi-line value) and common credential
 // shapes are replaced with ***. Prints nothing on stdout.
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { secretForms } from './dart-defines.mjs';
 
 const MIN_SECRET_LENGTH = 4;
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
@@ -49,15 +51,19 @@ export function scrubPath(path, secrets) {
 
 export function runCli(args, env = process.env) {
   const names = [];
+  const forms = [];
   const paths = [];
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--env') {
       if (!args[index + 1]) throw new Error('--env には環境変数名が必要です');
       names.push(args[++index]);
+    } else if (args[index] === '--dart-defines-env') {
+      if (!args[index + 1]) throw new Error('--dart-defines-env には環境変数名が必要です');
+      forms.push(...secretForms(env[args[++index]]));
     } else paths.push(args[index]);
   }
   if (!paths.length) throw new Error('使い方: scrub-log.mjs [--env NAME]... <file-or-directory>...');
-  const secrets = secretValues(names, env);
+  const secrets = [...secretValues(names, env), ...forms].sort((a, b) => b.length - a.length);
   return paths.reduce((count, path) => count + scrubPath(path, secrets), 0);
 }
 
