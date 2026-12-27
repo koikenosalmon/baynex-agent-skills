@@ -235,6 +235,7 @@ async function collectSourceHarnessFiles(sourceRoot) {
     { src: 'scripts/baynex-ui-sync.mjs', dest: 'scripts/baynex-ui-sync.mjs', mode: 0o755 },
     { src: 'scripts/baynex-storybook-sync.mjs', dest: 'scripts/baynex-storybook-sync.mjs', mode: 0o755 },
     { src: 'scripts/storybook-gate.mjs', dest: 'scripts/storybook-gate.mjs', mode: 0o755 },
+    { src: 'scripts/feature-map-gate.mjs', dest: 'scripts/feature-map-gate.mjs', mode: 0o755 },
     { src: 'scripts/storybook-verify.mjs', dest: 'scripts/storybook-verify.mjs', mode: 0o644 },
     { src: 'scripts/baynex-e2e-sync.mjs', dest: 'scripts/baynex-e2e-sync.mjs', mode: 0o755 },
     { src: 'scripts/explainer-copy-guard.mjs', dest: 'scripts/explainer-copy-guard.mjs', mode: 0o644 },

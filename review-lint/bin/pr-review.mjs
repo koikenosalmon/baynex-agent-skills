@@ -25,10 +25,10 @@ try {
 
 const regular = mode => ['000000', '100644', '100755'].includes(mode);
 
-export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null, withholdCredentials = false }) {
+export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null, withholdCredentials = false, format = null }) {
   const [
-    { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy },
-    { createTransport, validateResponse }, , { geminiRequestBytes, liveDecisionTransport, reviewGeminiPlan }, , { git }, { stablePrefix },
+    { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy, sectionsOf },
+    { createTransport, validateResponse }, , { geminiRequestBytes, liveDecisionTransport, reviewGeminiPlan }, , { git }, { compactQuestion, compactQuestionGuide, stablePrefix },
     { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
     { MAX_DIFF_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
     { generatedPath, matches, redactSensitive, secretPath, sensitiveText }, { LintError }, { sourceExtension },
@@ -38,7 +38,11 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
     throw new LintError('invalid_revision', 'Expected immutable base and head commits');
   }
   const requested = validateContextPaths(contextPaths);
-  const { policy, docs, docsMissing } = await loadPolicy(repo);
+  const { policy, docs: wholeDocs, docsMissing } = await loadPolicy(repo);
+  // `compact` sends the same evidence and rubric once, without repeating a rule's wording in every question (#803).
+  // It is the default, so that a repository without this setting does not pay for the longer one (#812); 'full' goes back.
+  const compact = (format ?? policy.prReviewFormat ?? 'compact') === 'compact' && Boolean(gemini) && !diagnose;
+  const docs = compact ? sectionsOf(wholeDocs, policy.prDocumentSections) : wholeDocs;
   if (docsMissing.some(doc => policy.architectureDocs.includes(doc.file))) {
     throw new LintError('missing_policy', 'A configured policy document is unavailable');
   }
@@ -96,7 +100,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
     expandedEvidence.push({ ...wider, hunkVersions: smallHunkVersions(wider.patch) });
     for (const rule of rules) {
       const name = id + '_' + rule.rule.replaceAll('-', '_');
-      questions.push({ type: 'choice', name, instructions: `Evaluate change ${id} under ${rule.rule}.`,
+      questions.push(compact ? compactQuestion(name, rule.rule) : { type: 'choice', name, instructions: `Evaluate change ${id} under ${rule.rule}.`,
         choices: ['compliant', 'violation', 'insufficient_context'].map(value => ({
           value, description: RULES[rule.rule][value] || 'Relevant evidence is missing or conflicts, preventing a reliable decision on this rule.',
         })) });
@@ -112,6 +116,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   const prefix = stablePrefix(policy, docs, 'baynex-pr-review');
   // Every question uses the same diff-reading rules; keep them in trusted input once per request.
   prefix.input[0].content.push({ type: 'input_text', text: 'Consider the actual layer responsibilities. Judge the resulting code: minus lines are removed, plus lines take effect. For each file compare each hunkVersions.base with hunkVersions.head when supplied. The head is the code under review. Follow referencedContracts for visible imports; evaluate observable effects on callers and persisted data. Judge visible direct effects even when unrelated callers are absent. A rule about an absent extension or interface does not require inventing one. Other lines and supplied contracts are supporting evidence. relatedTests holds the added lines of changed tests that belong to the file. <redacted-credential-literal> replaces a credential-shaped literal before sending: treat it as a hard-coded credential in product code, and as a synthetic value in tests, fixtures and detection patterns. Use insufficient_context when the relevant contract is missing.' });
+  if (compact) prefix.input[0].content.push({ type: 'input_text', text: compactQuestionGuide });
   const ruleTitles = Object.fromEntries(policy.rules.map(id => [id, RULES[id].title]));
   prefix.input[0].content.push({ type: 'input_text', text: 'Rule titles by identifier: ' + JSON.stringify(ruleTitles) });
   // An answer the reviewer already gave for this very input is not paid for again: a pass stays a pass and a doubt stays

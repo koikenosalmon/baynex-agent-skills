@@ -72,9 +72,20 @@ export function formatCodeDiffReviewComment(
     lines.push('');
   }
 
-  if (uncertainty.length > 0) {
+  // Unlike the source questions, an open question about a CI file stops the change, so it must not read as advice.
+  const open = (receipt?.ciCost?.unanswered ?? []).filter((u) => u?.rule && u.file);
+  if (open.length > 0) {
+    lines.push('**止まっている理由**: 次のCIファイルは、読んだだけでは費用の決まりを守っていると確認できませんでした。違反が見つかったわけではありません。');
+    for (const u of open.slice(0, 10)) {
+      lines.push(`- \`${String(u.file).replace(/[`\r\n]/g, '')}\` — 「${rules[u.rule]?.title || u.rule}」に当たらないと確認できない（\`${u.rule}\`）`);
+    }
+    lines.push('', '**直し方**: そのファイルの冒頭か該当行のコメントに、どこで何が決まるか（全件テストの有無・実行機の大きさ・どのブランチから動くか）を事実どおりに書いて push してください。同じ内容のまま再実行しても結果は変わりません。', '');
+  }
+
+  const advisory = uncertainty.filter((u) => !open.some((o) => o.file === u?.file && o.rule === u?.rule));
+  if (advisory.length > 0) {
     const byRule = new Map();
-    for (const u of uncertainty) {
+    for (const u of advisory) {
       const key = u?.rule || u?.reason || 'unknown';
       byRule.set(key, (byRule.get(key) || 0) + 1);
     }
@@ -83,7 +94,7 @@ export function formatCodeDiffReviewComment(
       .map(([k, count]) => `\`${k}\`: ${count}`);
     lines.push(
       '<details>',
-      `<summary>Advisory: ${uncertainty.length} check(s) had partial diff context (${summaryParts.join(', ')})</summary>`,
+      `<summary>Advisory: ${advisory.length} check(s) had partial diff context (${summaryParts.join(', ')})</summary>`,
       '',
       'Diff-only review could not inspect out-of-diff callers or external contracts for these items. Confirmed violations and operational errors still fail closed.',
       '</details>',

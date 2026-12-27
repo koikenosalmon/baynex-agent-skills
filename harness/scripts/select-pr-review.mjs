@@ -113,8 +113,10 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
     ) {
       continue;
     }
-    // A manual start must not approve what the dispatcher refused.
-    if (!pr.merged_at && directMergeRefusal(pr, policy)) continue;
+    // A manual start must not approve what the dispatcher refused. A draft canary probe is only there to be judged and is closed
+    // afterwards; refusing it would silently stop the check that the reviewer still finds planted defects.
+    const probe = draftAllowed && pr.draft && pr.labels?.some((label) => label?.name === 'do-not-merge');
+    if (!pr.merged_at && !probe && directMergeRefusal(pr, policy)) continue;
     const statuses = api(`commits/${pr.head.sha}/status?per_page=100`).statuses || [];
     const previous = statuses.find((status) => status.context === context);
     // Only a fresh manual request can retry an incomplete review at the same head.
