@@ -1,7 +1,8 @@
-import { pathToFileURL } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { readFileSync, realpathSync } from 'node:fs';
 
-const invokedAsCli = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+// Compared as real paths: Node resolves links in import.meta.url, and a runner may work in a linked folder.
+const invokedAsCli = Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 let reviewModules;
 try {
   const modules = await Promise.all([
