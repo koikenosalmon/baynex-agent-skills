@@ -218,6 +218,11 @@ export function readOnlyScripts(commands, readFile) {
   return [...new Set(files)].filter(file => onlyReadsFiles(readFile(file)));
 }
 
+/** Commands that cannot start a test, because the script they run cannot; their name or an option such as --all may suggest one. */
+export function commandsWithoutTests(commands, readFile) {
+  return [...new Set(commands.flatMap(shellCommands))].filter(command => !FULL_SCRIPT.test(command) && readOnlyScripts([command], readFile).length > 0);
+}
+
 /** Why a command runs every test, or null. */
 export function fullRunReason(command, { scripts = {}, readFile = () => null, depth = 0, seen = new Set() } = {}) {
   let text = command.trim();
