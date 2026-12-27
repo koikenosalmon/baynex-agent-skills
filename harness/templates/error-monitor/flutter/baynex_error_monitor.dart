@@ -1,21 +1,22 @@
-// Portable Baynex Runtime Error & Silent Anomaly Monitor SDK for Flutter / Native apps.
-// Zero third-party dependencies (uses dart:async, dart:collection, dart:convert, dart:io, package:flutter).
+// Baynex runtime error and silent anomaly SDK for Flutter / native apps.
+// No third-party packages. Copy it together with baynex_telemetry.dart and baynex_telemetry_privacy.dart.
 //
-// Features:
-// - Captures FlutterError.onError and PlatformDispatcher.instance.onError while chaining existing handlers.
-// - Explicit reportAnomaly(...) for silent failures (mic stall, stuck mode, watchdog timeouts, permission stalls).
-// - Ring buffer of last 30 sanitized breadcrumbs.
-// - Client-side per-fingerprint cooldown & strict fail-safe swallow (never crashes the host app, safe offline).
-// - Native MethodChannel / EventChannel bridge hook for iOS Swift & Android Kotlin anomalies.
+// - Captures FlutterError.onError and PlatformDispatcher.onError and keeps existing handlers.
+// - reportAnomaly(...) for silent failures (mic stall, stuck state, watchdog, permission deadlock).
+// - Ring buffer of the last 30 events: screens, UI action kinds, HTTP/RPC status, connectivity. No user input.
+// - Reports made offline or just before a crash are kept, already masked, and sent on the next launch.
+// - Never throws into the app and never blocks it.
 
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import 'baynex_telemetry.dart';
+import 'baynex_telemetry_privacy.dart';
 
 class BaynexErrorMonitorConfig {
   const BaynexErrorMonitorConfig({
@@ -31,9 +32,11 @@ class BaynexErrorMonitorConfig {
     this.deviceId,
     this.releaseSha,
     this.cooldown = const Duration(seconds: 60),
-    this.requestTimeout = const Duration(seconds: 6),
+    this.requestTimeout = const Duration(seconds: 10),
     this.maxBreadcrumbs = 30,
     this.enabled = true,
+    this.readPending,
+    this.writePending,
   });
 
   final String projectId;
@@ -51,6 +54,11 @@ class BaynexErrorMonitorConfig {
   final Duration requestTimeout;
   final int maxBreadcrumbs;
   final bool enabled;
+
+  /// Optional storage for unsent reports, for example SharedPreferences.
+  /// The stored text is already masked.
+  final Future<String?> Function()? readPending;
+  final Future<void> Function(String value)? writePending;
 }
 
 class BaynexBreadcrumb {
@@ -74,11 +82,12 @@ class BaynexBreadcrumb {
   };
 }
 
-typedef BaynexErrorSender = Future<void> Function(
-  Uri uri,
-  Map<String, String> headers,
-  Map<String, Object?> payload,
-);
+typedef BaynexErrorSender =
+    Future<void> Function(
+      Uri uri,
+      Map<String, String> headers,
+      Map<String, Object?> payload,
+    );
 
 class BaynexErrorMonitor {
   BaynexErrorMonitor._(this._config, {BaynexErrorSender? sender})
@@ -89,25 +98,21 @@ class BaynexErrorMonitor {
 
   final BaynexErrorMonitorConfig _config;
   final BaynexErrorSender? _sender;
-  final ListQueue<BaynexBreadcrumb> _breadcrumbs = ListQueue<BaynexBreadcrumb>();
+  final ListQueue<BaynexBreadcrumb> _breadcrumbs =
+      ListQueue<BaynexBreadcrumb>();
   final Map<String, DateTime> _lastSentByKey = <String, DateTime>{};
-  int _inFlight = 0;
-  static const int _maxConcurrent = 4;
 
-  static final RegExp _sensitiveKeyPattern = RegExp(
-    r'(passw(or)?d|secret|token|api[_-]?key|auth(orization)?|cookie|private[_-]?key|audio|pcm|wav|screenshot|image|transcript|email|phone|tel|address)',
-    caseSensitive: false,
-  );
-  static final RegExp _bearerPattern = RegExp(
-    r'\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}',
-    caseSensitive: false,
-  );
-  static final RegExp _tokenPattern = RegExp(
-    r'\b(bxem|bxfb|bm|rt|ghp|gho|sk)_[A-Za-z0-9_-]{12,}',
-  );
-  static final RegExp _emailPattern = RegExp(
-    r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b',
-  );
+  static const int _maxPending = 20;
+  final Map<String, int> _suppressedByKey = <String, int>{};
+  final List<Map<String, Object?>> _pending = <Map<String, Object?>>[];
+  Future<void>? _flushing;
+  BaynexCorrelation? _correlation;
+
+  /// The user action in progress. Set it when an action starts so that the
+  /// request, the server log and a later error share one traceId.
+  BaynexCorrelation get correlation =>
+      _correlation ??= BaynexCorrelation.start();
+  BaynexCorrelation startTrace() => _correlation = BaynexCorrelation.start();
 
   /// Initialize singleton and install global Flutter + PlatformDispatcher handlers.
   /// Always chains any previously registered handlers.
@@ -121,6 +126,7 @@ class BaynexErrorMonitor {
     if (installGlobalHandlers && config.enabled) {
       monitor._installGlobalHandlers();
     }
+    if (config.enabled) unawaited(monitor.flushPending());
     return monitor;
   }
 
@@ -137,10 +143,7 @@ class BaynexErrorMonitor {
             severity: 'high',
             title: details.exceptionAsString(),
             location: details.library ?? details.context?.toDescription(),
-            context: <String, Object?>{
-              if (details.library != null) 'library': details.library,
-              'silent': details.silent,
-            },
+            context: <String, Object?>{'silent': details.silent},
           ),
         );
       } catch (_) {
@@ -192,12 +195,15 @@ class BaynexErrorMonitor {
         await reportAnomaly(
           errorCode: _stringOr(map['errorCode']) ?? 'NATIVE_ANOMALY',
           title: _stringOr(map['title']) ?? 'ネイティブ側異常を検知',
-          message: _stringOr(map['message']) ?? 'Native layer reported an anomaly',
+          message:
+              _stringOr(map['message']) ?? 'Native layer reported an anomaly',
           category: _stringOr(map['category']) ?? 'silent_anomaly',
           severity: _stringOr(map['severity']) ?? 'high',
           source: source,
           selfRecovered: map['selfRecovered'] == true,
           location: _stringOr(map['location']),
+          errorClass: _stringOr(map['errorClass']),
+          route: _stringOr(map['route']),
           stackTrace: _stringOr(map['stackTrace']),
           context: map['context'] is Map
               ? Map<String, Object?>.from(map['context']! as Map)
@@ -223,15 +229,43 @@ class BaynexErrorMonitor {
       _breadcrumbs.addLast(
         BaynexBreadcrumb(
           at: DateTime.now().toUtc(),
-          type: _sanitizeText(type, 40),
-          message: _sanitizeText(message, 280),
-          data: data == null ? null : _sanitizeMap(data),
+          type: BaynexPrivacy.breadcrumbTypes.contains(type) ? type : 'event',
+          message: BaynexPrivacy.breadcrumb(message),
+          data: data == null ? null : BaynexPrivacy.fields(data, maxKeys: 12),
         ),
       );
     } catch (_) {
       // Never throw.
     }
   }
+
+  /// [kind] is the gesture (`tap`, `submit`), [target] a widget key. Never pass
+  /// a label or a typed value.
+  void recordUiAction(String kind, String target) =>
+      recordBreadcrumb('ui', target, data: {'action': kind});
+
+  void recordHttp(String method, String path, int status, {int? durationMs}) =>
+      recordBreadcrumb(
+        'http',
+        '$method $path $status',
+        data: {'status': status, 'durationMs': durationMs},
+      );
+
+  void recordRpc(String name, String grpcCode, {int? durationMs}) =>
+      recordBreadcrumb(
+        'rpc',
+        name,
+        data: {'grpcCode': grpcCode, 'durationMs': durationMs},
+      );
+
+  void recordConnectivity(String networkType, {required bool online}) =>
+      recordBreadcrumb(
+        'connectivity',
+        online ? 'online' : 'offline',
+        data: {'networkType': networkType},
+      );
+
+  void recordLifecycle(String state) => recordBreadcrumb('lifecycle', state);
 
   List<Map<String, Object?>> snapshotBreadcrumbs() =>
       _breadcrumbs.map((b) => b.toJson()).toList(growable: false);
@@ -247,9 +281,15 @@ class BaynexErrorMonitor {
     String? title,
     String? location,
     bool selfRecovered = false,
+    String? errorClass,
+    String? route,
+    BaynexCorrelation? correlation,
     Map<String, Object?>? context,
   }) async {
     await _sendEvent(
+      errorClass: errorClass,
+      route: route,
+      correlation: correlation,
       source: source ?? 'flutter',
       category: category,
       severity: severity,
@@ -274,9 +314,15 @@ class BaynexErrorMonitor {
     bool selfRecovered = false,
     String? location,
     String? stackTrace,
+    String? errorClass,
+    String? route,
+    BaynexCorrelation? correlation,
     Map<String, Object?>? context,
   }) async {
     await _sendEvent(
+      errorClass: errorClass,
+      route: route,
+      correlation: correlation,
       source: source ?? _defaultNativeSource(),
       category: category,
       severity: severity,
@@ -300,49 +346,120 @@ class BaynexErrorMonitor {
     required bool selfRecovered,
     String? location,
     String? stackTrace,
+    String? errorClass,
+    String? route,
+    BaynexCorrelation? correlation,
     Map<String, Object?>? context,
   }) async {
-    if (!_config.enabled || _config.token.isEmpty || _config.projectId.isEmpty) {
+    if (!_config.enabled ||
+        _config.token.isEmpty ||
+        _config.projectId.isEmpty) {
       return;
     }
-    if (_inFlight >= _maxConcurrent) return;
-
     final cooldownKey = '$source|$category|$errorCode|${location ?? ''}';
     final now = DateTime.now().toUtc();
     final lastSent = _lastSentByKey[cooldownKey];
     if (lastSent != null && now.difference(lastSent) < _config.cooldown) {
+      _suppressedByKey.update(cooldownKey, (n) => n + 1, ifAbsent: () => 1);
       return;
     }
+    // Reports held back by the cooldown are counted on the next one.
+    final repeatCount = (_suppressedByKey.remove(cooldownKey) ?? 0) + 1;
+    _lastSentByKey.remove(cooldownKey);
     _lastSentByKey[cooldownKey] = now;
     if (_lastSentByKey.length > 128) {
-      _lastSentByKey.remove(_lastSentByKey.keys.first);
+      final oldest = _lastSentByKey.keys.first;
+      _lastSentByKey.remove(oldest);
+      _suppressedByKey.remove(oldest);
     }
 
+    final ids = correlation ?? this.correlation;
+    final cleanLocation = BaynexPrivacy.text(location, 220);
+    final cleanRoute = BaynexPrivacy.route(route);
+    final cleanStack = BaynexPrivacy.stack(stackTrace);
+    final cleanContext = BaynexPrivacy.fields(context);
     final payload = <String, Object?>{
       'source': source,
       'category': category,
       'severity': severity,
-      'errorCode': _sanitizeText(errorCode, 120),
-      'title': _sanitizeText(title, 160),
-      'message': _sanitizeText(message, 1800),
+      'errorCode': BaynexPrivacy.text(errorCode, 120),
+      'errorClass': ?errorClass,
+      'title': BaynexPrivacy.text(title, 160),
+      'message': BaynexPrivacy.text(message, 1800),
       'environment': _config.environment,
+      'platform': _detectOsName(),
       'selfRecovered': selfRecovered,
       'occurredAt': now.toIso8601String(),
-      if (_config.appVersion != null) 'appVersion': _config.appVersion,
-      if (_config.buildNumber != null) 'buildNumber': _config.buildNumber,
+      'traceId': ids.traceId,
+      'sessionId': ids.sessionId,
+      if (repeatCount > 1) 'repeatCount': repeatCount,
+      'appVersion': ?_config.appVersion,
+      'buildNumber': ?_config.buildNumber,
       'osName': _config.osName ?? _detectOsName(),
-      if (_config.osVersion != null) 'osVersion': _config.osVersion,
-      if (_config.deviceModel != null) 'deviceModel': _config.deviceModel,
-      if (_config.deviceId != null) 'deviceId': _config.deviceId,
-      if (_config.releaseSha != null) 'releaseSha': _config.releaseSha,
-      if (location != null && location.isNotEmpty)
-        'location': _sanitizeText(location, 220),
-      if (stackTrace != null && stackTrace.isNotEmpty)
-        'stackTrace': _sanitizeText(stackTrace, 6000),
+      'osVersion': ?_config.osVersion,
+      'deviceModel': ?_config.deviceModel,
+      'deviceId': ?_config.deviceId,
+      'releaseSha': ?_config.releaseSha,
+      if (cleanLocation.isNotEmpty) 'location': cleanLocation,
+      'route': ?cleanRoute,
+      'stackTrace': ?cleanStack,
       'breadcrumbs': snapshotBreadcrumbs(),
-      if (context != null && context.isNotEmpty) 'context': _sanitizeMap(context),
+      if (cleanContext.isNotEmpty) 'context': cleanContext,
     };
 
+    // Store first: a crash can end the process before the request leaves.
+    _pending.add(payload);
+    while (_pending.length > _maxPending) {
+      _pending.removeAt(0);
+    }
+    await _savePending();
+    await flushPending();
+  }
+
+  /// Sends unsent reports, oldest first, and stops at the first failure.
+  Future<void> flushPending() =>
+      _flushing ??= _flush().whenComplete(() => _flushing = null);
+
+  Future<void> _flush() async {
+    try {
+      await _restore();
+      while (_pending.isNotEmpty) {
+        final payload = _pending.first;
+        await _post(payload);
+        _pending.remove(payload);
+        await _savePending();
+      }
+    } catch (_) {
+      // Offline, DNS or timeout: the report stays queued for the next flush.
+    }
+  }
+
+  Future<void>? _restoring;
+
+  /// Loads reports left by the previous launch once, ahead of new ones.
+  Future<void> _restore() => _restoring ??= () async {
+    try {
+      final stored = await _config.readPending?.call();
+      if (stored == null || stored.isEmpty) return;
+      _pending.insertAll(0, [
+        for (final row in jsonDecode(stored) as List)
+          if (row is Map) row.cast<String, Object?>(),
+      ]);
+    } catch (_) {
+      // Unreadable storage is discarded; new reports are not affected.
+    }
+  }();
+
+  Future<void> _savePending() async {
+    try {
+      await _restore();
+      await _config.writePending?.call(jsonEncode(_pending));
+    } catch (_) {
+      // A storage failure only costs the retry, never the app.
+    }
+  }
+
+  Future<void> _post(Map<String, Object?> payload) async {
     final base = _config.endpointBase.replaceFirst(RegExp(r'/+$'), '');
     final uri = Uri.parse(
       '$base/api/v2/projects/${Uri.encodeComponent(_config.projectId)}/runtime-errors',
@@ -351,18 +468,10 @@ class BaynexErrorMonitor {
       'content-type': 'application/json; charset=utf-8',
       'authorization': 'Bearer ${_config.token}',
     };
-
-    _inFlight += 1;
-    try {
-      if (_sender != null) {
-        await _sender(uri, headers, payload).timeout(_config.requestTimeout);
-      } else {
-        await _defaultPost(uri, headers, payload);
-      }
-    } catch (_) {
-      // Offline / DNS / timeout errors are intentionally swallowed so the host app never crashes.
-    } finally {
-      _inFlight -= 1;
+    if (_sender != null) {
+      await _sender(uri, headers, payload).timeout(_config.requestTimeout);
+    } else {
+      await _defaultPost(uri, headers, payload);
     }
   }
 
@@ -378,6 +487,10 @@ class BaynexErrorMonitor {
       request.add(utf8.encode(jsonEncode(payload)));
       final response = await request.close().timeout(_config.requestTimeout);
       await response.drain<void>().timeout(_config.requestTimeout);
+      // 4xx means the server read and refused it; only a server fault is retried.
+      if (response.statusCode >= 500 || response.statusCode == 429) {
+        throw HttpException('status ${response.statusCode}');
+      }
     } finally {
       client.close(force: true);
     }
@@ -400,40 +513,4 @@ class BaynexErrorMonitor {
 
   static String? _stringOr(Object? value) =>
       value is String && value.trim().isNotEmpty ? value.trim() : null;
-
-  static String _sanitizeText(String input, int maxChars) {
-    var out = input
-        .replaceAll('\u0000', '')
-        .replaceAll(_bearerPattern, '[REDACTED_AUTH]')
-        .replaceAll(_tokenPattern, '[REDACTED_TOKEN]')
-        .replaceAll(_emailPattern, '[REDACTED_EMAIL]')
-        .trim();
-    if (out.length > maxChars) {
-      out = '${out.substring(0, maxChars - 1)}…';
-    }
-    return out;
-  }
-
-  static Map<String, Object?> _sanitizeMap(Map<String, Object?> input) {
-    final out = <String, Object?>{};
-    var count = 0;
-    for (final entry in input.entries) {
-      if (count >= 24) break;
-      final key = entry.key.trim();
-      if (key.isEmpty) continue;
-      count += 1;
-      if (_sensitiveKeyPattern.hasMatch(key)) {
-        out[key] = '[REDACTED]';
-      } else if (entry.value is String) {
-        out[key] = _sanitizeText(entry.value! as String, 300);
-      } else if (entry.value is num || entry.value is bool || entry.value == null) {
-        out[key] = entry.value;
-      } else if (entry.value is Map) {
-        out[key] = _sanitizeMap(Map<String, Object?>.from(entry.value! as Map));
-      } else {
-        out[key] = _sanitizeText(entry.value.toString(), 200);
-      }
-    }
-    return out;
-  }
 }

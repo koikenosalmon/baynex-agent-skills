@@ -5,6 +5,7 @@ import { availableParallelism } from 'node:os';
 import { basename, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { checkObservabilityGuard, scanObservability } from './observability-gate.mjs';
 import { OPS_MANIFEST_PATH, runOpsCheck } from './ops-check.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -627,11 +628,19 @@ export async function runQualityGate({ target = process.cwd(), staged = false, b
   const repoRoot = resolve(target);
   const allowlist = loadQualityGateAllowlist(repoRoot);
   const uiDesignGuard = loadUiDesignGuardConfig(repoRoot);
+  const observability = checkObservabilityGuard(repoRoot, { base });
   const files = collectFiles(repoRoot, { staged, base });
   // With a base, only lines the change adds are judged; older findings are not blamed on it.
   const diffAddedLines = base ? getDiffAddedLinesByFile(repoRoot, base, files) : null;
   const isAdded = (rel, line) => !diffAddedLines || !line || Boolean(diffAddedLines.get(rel)?.has(line));
-  const failures = [];
+  const isRangeAdded = (rel, from, to) => {
+    if (!diffAddedLines) return true;
+    const added = diffAddedLines.get(rel);
+    for (let line = from; line <= to; line += 1) if (added?.has(line)) return true;
+    return false;
+  };
+  // The guard's own findings ignore the allowlist: a pull request must not be able to excuse itself.
+  const failures = [...observability.failures];
   const warnings = [];
   const jsFiles = [];
 
@@ -667,6 +676,14 @@ export async function runQualityGate({ target = process.cwd(), staged = false, b
       const uiFindings = scanUiDesignGuardInText(rel, text, uiDesignGuard, { spacingLinesOnly });
       for (const item of uiFindings) {
         if (isAdded(rel, item.line) && !isAllowlistedFinding(item, allowlist)) failures.push(item);
+      }
+    }
+
+    const guard = observability.guard;
+    // Existing code is judged only where a change touches it, so the rule needs a base or staged files.
+    if (guard && (base || staged) && guard.includePaths.some((p) => matchPathPattern(rel, p)) && !guard.ignorePaths.some((p) => matchPathPattern(rel, p))) {
+      for (const { endLine, ...item } of scanObservability(rel, text)) {
+        if (isRangeAdded(rel, item.line, endLine)) failures.push(item);
       }
     }
 
@@ -770,6 +787,10 @@ if (isCliEntrypoint(import.meta.url)) {
         for (const item of result.failures) {
           const loc = item.line ? `${item.file}:${item.line}` : item.file;
           console.error(`  [${item.kind}] ${loc} - ${item.detail}`);
+          // The annotation puts the rule name next to the line in the pull request.
+          if (process.env.GITHUB_ACTIONS === 'true' && item.kind.startsWith('OBS-')) {
+            console.log(`::error file=${item.file}${item.line ? `,line=${item.line}` : ''}::[${item.kind}] ${item.detail}`);
+          }
         }
       }
       process.exitCode = result.ok ? 0 : 1;

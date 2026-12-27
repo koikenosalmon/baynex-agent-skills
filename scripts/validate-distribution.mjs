@@ -139,6 +139,15 @@ export async function validateKitLayout(kitRoot = new URL('../app-distribution/'
     for (const name of declared) assert(crossOwner.includes(`${name}: \${{ secrets.${name} }}`), `${file}: cross-owner template must pass ${name}`);
   }
 }
+
+export function findGithubHostedRunner(text) {
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    const label = line.replace(/(?:^|\s)#.*$/, '').match(/(?<![\w-])(?:ubuntu|macos|windows)-(?:latest|slim|\d+)[\w.-]*/i)?.[0];
+    if (label) return { line: index + 1, label };
+  }
+  return null;
+}
+
 export async function validateCommonHarnessLayout(repoRoot = root) {
   const baseDir = fileURLToPath(repoRoot);
   const requiredHarnessFiles = [
@@ -159,6 +168,7 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/scripts/dispatch-pr-decision-reviews.mjs',
     'harness/scripts/format-pr-review-comment.mjs',
     'harness/scripts/mac-resource-guard.mjs',
+    'harness/scripts/observability-gate.mjs',
     'harness/scripts/ops-check.mjs',
     'harness/scripts/pr-e2e-security-review.mjs',
     'harness/scripts/quality-gate.mjs',
@@ -172,7 +182,13 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/templates/caller-decisions-e2e-security-review.yml',
     'harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md',
     'harness/templates/error-monitor/flutter/baynex_error_monitor.dart',
+    'harness/templates/error-monitor/flutter/baynex_telemetry.dart',
+    'harness/templates/error-monitor/flutter/baynex_telemetry_privacy.dart',
     'harness/templates/error-monitor/server/baynex-error-monitor.mjs',
+    'harness/templates/error-monitor/server/telemetry/correlation.mjs',
+    'harness/templates/error-monitor/server/telemetry/logger.mjs',
+    'harness/templates/error-monitor/server/telemetry/privacy.mjs',
+    'harness/templates/error-monitor/server/telemetry/taxonomy.mjs',
     'harness/templates/mcp-design-review.json',
     'harness/templates/review-lint.minimal.json',
     'harness/templates/ops/gitignore.harness-stash',
@@ -205,6 +221,7 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/templates/caller-storybook-gate.yml',
     'harness/templates/storybook/flutter/baynex_story_contract.dart',
     '.github/workflows/decisions-pr-review.yml',
+    '.github/workflows/feature-5pillars-sync.yml',
     '.github/workflows/release-promotion.yml',
     'harness/CI_COST_GUARD_GUIDE.md',
     'harness/RELEASE_BRANCH_FLOW_GUIDE.md',
@@ -235,8 +252,8 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
   );
   const reviewRulesText = await readFile(join(baseDir, 'review-lint/lib/rules.mjs'), 'utf8');
   assert(
-    /export const RUBRIC_VERSION = '2\.7\.0';/.test(reviewRulesText),
-    'review-lint/lib/rules.mjs: expected RUBRIC_VERSION 2.7.0',
+    /export const RUBRIC_VERSION = '2\.8\.0';/.test(reviewRulesText),
+    'review-lint/lib/rules.mjs: expected RUBRIC_VERSION 2.8.0',
   );
 
   const opsHealthWf = await readFile(join(baseDir, 'harness/templates/ops/ops-health-check.yml'), 'utf8');
@@ -336,6 +353,21 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
       && serverSdkText.includes('export function createNodeErrorMonitorMiddleware'),
     'harness/templates/error-monitor/server/baynex-error-monitor.mjs: missing expected SDK exports',
   );
+  const privacyText = await readFile(join(baseDir, 'harness/templates/error-monitor/server/telemetry/privacy.mjs'), 'utf8');
+  assert(
+    privacyText.includes("PRIVACY_POLICY_VERSION = '2.0.0'") && privacyText.includes('ALLOWED_FIELD_KEYS'),
+    'harness/templates/error-monitor/server/telemetry/privacy.mjs: must provide privacy policy v2 with an allowlist',
+  );
+
+  // GitHub-hosted runners are not allowed in any distributed workflow or caller template.
+  const workflowFiles = [];
+  for (const dir of ['.github/workflows', 'harness/templates', 'app-distribution/templates']) {
+    workflowFiles.push(...(await listFilesRecursive(join(baseDir, dir))).filter((rel) => /\.ya?ml$/.test(rel)).map((rel) => `${dir}/${rel}`));
+  }
+  for (const rel of workflowFiles) {
+    const hosted = findGithubHostedRunner(await readFile(join(baseDir, rel), 'utf8'));
+    assert(!hosted, `${rel}:${hosted?.line}: GitHub-hosted runner is not allowed (${hosted?.label})`);
+  }
 
   // Validate reusable Decisions PR review workflow and caller templates.
   const workflow = await readFile(join(baseDir, '.github/workflows/decisions-pr-review.yml'), 'utf8');
@@ -421,6 +453,9 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     ...(await listFilesRecursive(join(baseDir, 'skills/baynex-dev'))).map((rel) => `skills/baynex-dev/${rel}`),
     ...(await listFilesRecursive(join(baseDir, 'review-lint'))).map((rel) => `review-lint/${rel}`),
     '.github/workflows/decisions-pr-review.yml',
+    '.github/workflows/feature-5pillars-sync.yml',
+    '.github/workflows/release-promotion.yml',
+    '.github/workflows/storybook-gate.yml',
     'harness-export-manifest.json',
   ];
   for (const rel of scanFiles) {

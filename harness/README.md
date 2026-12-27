@@ -45,7 +45,7 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/templates/ui-capture/` | Flutter (`bx_ui_capture.dart`) / Playwright (`bx-ui-capture.mjs`) の 1 行ヘッドレス撮影ヘルパー | 正本から上書き同期 |
 | `.baynex/harness/ERROR_MONITORING_GUIDE.md` | Native・サーバー共通エラー＆サイレント異常監視基盤（SDK/ラッパー）導入ガイド | 正本から上書き同期 |
 | `.baynex/harness/MUTATION_TESTING_GUIDE.md` | 高速ミューテーションテスト（`@mizchi/mutator` + Vitest 5）導入・非ブロッキング運用ガイド | 正本から上書き同期 |
-| `.baynex/harness/templates/error-monitor/` | Flutter/Dart SDK・iOS/Android ネイティブ契約・Workers/Node 共通サーバーラッパー | 正本から上書き同期 |
+| `.baynex/harness/templates/error-monitor/` | Flutter/Dart SDK・iOS/Android ネイティブ契約・Workers/Node 共通サーバーラッパー・相関ID・構造化ログ・個人情報マスキング | 正本から上書き同期 |
 | `.baynex/harness/skills/baynex-dev/` | 8 プレイブック（判断AIデザインレビュー＆UI セルフレビュー、ミューテーションテスト改善ループ含む）・原則・オフライン UI/UX レビュー検索 CLI/データ・MIT 帰属 | 正本から上書き同期 |
 | `.baynex/harness/scripts/design-review.mjs` | ローカル画像/コード→Baynex MCP `review_design` 呼出 CLI（`--serve-mcp` で単体 stdio MCP サーバー起動可） | 正本から上書き同期 |
 | `.baynex/harness/scripts/design-review-mcp.mjs` | 依存ゼロの単体 stdio MCP サーバー（`review_design`〔`imagePaths`/`imageFiles` 対応〕と `list_design_reviews` のみ公開） | 正本から上書き同期 |
@@ -53,6 +53,7 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 | `.baynex/harness/scripts/silent-host.mjs` | 検証前に Mac の音声出力が無音かを確認し、できなければ止める（`demo-video.mjs` などが使う） | 正本から上書き同期 |
 | `.baynex/harness/scripts/narrate-video.mjs` | 無音の録画へ、スピーカーを鳴らさず読み上げ・音声ファイルを合成する CLI（要 `ffmpeg`、読み上げは macOS） | 正本から上書き同期 |
 | `.baynex/harness/templates/mcp-design-review.json` | Claude / Codex / Antigravity / Orca 向け単体 MCP 設定テンプレート | 正本から上書き同期 |
+| `.baynex/harness/scripts/observability-gate.mjs` | 個人情報ログ・未マスク例外送信・空catch・監視漏れの検査規則（`quality-gate.mjs` から実行） | 正本から上書き同期 |
 | `.baynex/harness/scripts/quality-gate.mjs` | 最小ハード境界検査（構文・NUL・秘密情報・運用致命境界） | 正本から上書き同期 |
 | `.baynex/harness/scripts/ops-check.mjs` | 運用自動化安全性・健全性チェッカー（PR 破壊的 DDL・ルール・シード・Observability サンプリング・Safe Outputs 権限分離・マニフェスト） | 正本から上書き同期 |
 | `.baynex/harness/scripts/cf-issue-triage.mjs` | Cloudflare Workers Issues（MCP Events）＆Unified Logs 401/403・WAF スパイク AI 一次調査 CLI（自動マスキング付き） | 正本から上書き同期 |

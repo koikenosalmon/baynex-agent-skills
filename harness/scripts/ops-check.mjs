@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadObservabilityGuard } from './observability-gate.mjs';
 import { stashOutput } from './stash-run.mjs';
 
 export const OPS_MANIFEST_PATH = '.baynex/ops-automation.json';
@@ -281,6 +282,9 @@ export function validateOpsManifest(raw) {
         });
       }
     }
+  }
+  for (const detail of loadObservabilityGuard(raw).errors) {
+    errors.push({ kind: 'invalid_ops_manifest', file: OPS_MANIFEST_PATH, detail });
   }
   return { ok: errors.length === 0, errors, warnings };
 }

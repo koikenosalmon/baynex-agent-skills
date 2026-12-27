@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "ac3ba4dd646d3e7ad74864a44a1beaa75fae6138",
-  "exportedAt": "2026-12-27T05:31:08.716Z",
+  "sourceCommit": "ccc45140bdb76912aa9b2298f474319a151af0aa",
+  "exportedAt": "2026-12-27T06:07:19.944Z",
   "kitRepository": "koikenosalmon/baynex-agent-skills",
   "files": [
     {
@@ -56,8 +56,8 @@
     },
     {
       "path": "harness/ERROR_MONITORING_GUIDE.md",
-      "sha256": "e140919d43108b9304b6e7a0a2443fe092e49c342607d66a91fe1aec1ee308f2",
-      "bytes": 5127
+      "sha256": "5259eea40b58f59ae43927627b69648c837329e10884c8c69e174371e2c51f0e",
+      "bytes": 11010
     },
     {
       "path": "harness/FEATURE_MAP_5PILLARS_GUIDE.md",
@@ -86,8 +86,8 @@
     },
     {
       "path": "harness/README.md",
-      "sha256": "d59858de019f58132b6c52454338bdf811b914849ff520b095278fd6fa6d9ca6",
-      "bytes": 14482
+      "sha256": "8415d2e92f241702fec638cd056fe6e8a0bb24e39cc47d56a7d0412662702e8b",
+      "bytes": 14750
     },
     {
       "path": "harness/RELEASE_BRANCH_FLOW_GUIDE.md",
@@ -111,8 +111,8 @@
     },
     {
       "path": "harness/scripts/baynex-harness.mjs",
-      "sha256": "c56055520fe8ca55b1ef030aee74923d3924fcb4e851ffe66105d35d12413d7b",
-      "bytes": 41898
+      "sha256": "4343f783c610934b01f5c055cbc09f4424e80a630da265b941f510b98e32ae7a",
+      "bytes": 41998
     },
     {
       "path": "harness/scripts/baynex-storybook-sync.mjs",
@@ -200,9 +200,14 @@
       "bytes": 8782
     },
     {
+      "path": "harness/scripts/observability-gate.mjs",
+      "sha256": "ea38cd48fb251db6773e8bfd5070d3f49bd4bc83b281e1287a44f409eb5255cd",
+      "bytes": 12965
+    },
+    {
       "path": "harness/scripts/ops-check.mjs",
-      "sha256": "d1c3829f8a80df110f70d84bc3f376df4161f7a522a8eaa1bb596e72d19efc92",
-      "bytes": 48082
+      "sha256": "042ebbd5dd454d7392e9ebd6dab15796120caeb2e466d0a3c3f64364494d4b12",
+      "bytes": 48298
     },
     {
       "path": "harness/scripts/pr-e2e-security-review.mjs",
@@ -216,8 +221,8 @@
     },
     {
       "path": "harness/scripts/quality-gate.mjs",
-      "sha256": "92031fe65abdf8755f27b7cfca0214cd74242350921f1eaf4054377172db9086",
-      "bytes": 30813
+      "sha256": "75f0c14a8f048939ede9dc795cbd8c8bdaaa5841439c8d79b628bb7e944ccc7b",
+      "bytes": 32098
     },
     {
       "path": "harness/scripts/release-branches.mjs",
@@ -501,18 +506,48 @@
     },
     {
       "path": "harness/templates/error-monitor/flutter/baynex_error_monitor.dart",
-      "sha256": "9bd459a25dd9755cc2466157f56b2d4314cb8d6f35a1ef4af3990a2904d10d1b",
-      "bytes": 14351
+      "sha256": "29c7e1efb52fab99465aaf9a83cae1d37def50ccc391274541133957a02f2977",
+      "bytes": 16870
+    },
+    {
+      "path": "harness/templates/error-monitor/flutter/baynex_telemetry_privacy.dart",
+      "sha256": "3508c5b6f87a51d00d0a761a63bfe9cd739af93ef131ac0332467f87873e577e",
+      "bytes": 15257
+    },
+    {
+      "path": "harness/templates/error-monitor/flutter/baynex_telemetry.dart",
+      "sha256": "4cc3d98931df70bd244a0d7789adbf56782a2659db4b86df11594218287e2559",
+      "bytes": 5727
     },
     {
       "path": "harness/templates/error-monitor/flutter/NATIVE_BRIDGE_CONTRACT.md",
-      "sha256": "78976bcbe327442b9a1479b10c96ce6cedf6e1f6b1a2ae629af27425d2d3a2c9",
-      "bytes": 4423
+      "sha256": "a778bf325d4e2bc67bca715981b68a9712c826cc120d7302f8b9b7b42154c9da",
+      "bytes": 4948
     },
     {
       "path": "harness/templates/error-monitor/server/baynex-error-monitor.mjs",
-      "sha256": "ed4debaab970ae02d30e5ab729ab2ca0d2015fffdd7bcebe5f02777e2142adbc",
-      "bytes": 11440
+      "sha256": "b7885049e604b7a68b7326370e44d40bac14648865e2e1489588e3c82c8ca1d5",
+      "bytes": 13958
+    },
+    {
+      "path": "harness/templates/error-monitor/server/telemetry/correlation.mjs",
+      "sha256": "e6e23d0ab6b21b441a5f0b0ba790fb9d788c29a409b7784b71c0f4f5646ed8b0",
+      "bytes": 3208
+    },
+    {
+      "path": "harness/templates/error-monitor/server/telemetry/logger.mjs",
+      "sha256": "66946f1e72a2164c6f0616af1630ffa2a80c6224c251b9ecf75050562dbcbd74",
+      "bytes": 4805
+    },
+    {
+      "path": "harness/templates/error-monitor/server/telemetry/privacy.mjs",
+      "sha256": "b8d2bf00907eaf73961f01e3c68da32310c66f71403e753d4bd09d4e66d126ef",
+      "bytes": 15888
+    },
+    {
+      "path": "harness/templates/error-monitor/server/telemetry/taxonomy.mjs",
+      "sha256": "4fa3af43ce7a3cddc8d2168ecaead3a424e26599e69cd00984ccb911b3b00244",
+      "bytes": 7832
     },
     {
       "path": "harness/templates/mcp-design-review.json",
@@ -761,8 +796,8 @@
     },
     {
       "path": "review-lint/lib/rules.mjs",
-      "sha256": "7d9c654a67f1a2f5e15a48e2b77d50e5e391f797dda8f74db597d5b053c5a0c5",
-      "bytes": 21779
+      "sha256": "bab51b63fc54494abd22ecf039be9b9ff9421b0adb344845f0e002a99b724fbd",
+      "bytes": 23708
     },
     {
       "path": "review-lint/lib/safety.mjs",
@@ -796,8 +831,8 @@
     },
     {
       "path": "review-lint/schemas/config.schema.json",
-      "sha256": "1aecf23ba196aba54e34d01a0a10f0f1a79265f650902a0e6c57958e2225ef58",
-      "bytes": 3464
+      "sha256": "5532ff395a6893059e82bde0c6b724ca9ea6bc17d0b3b8896095cb02d6497195",
+      "bytes": 3489
     },
     {
       "path": "review-lint/schemas/decisions-request.schema.json",

@@ -1,7 +1,7 @@
 import { layerRubric } from './review-layers.mjs';
 import { matches } from './safety.mjs';
 
-export const RUBRIC_VERSION = '2.7.0';
+export const RUBRIC_VERSION = '2.8.0';
 export const RULES = Object.freeze({
   naming: {
     compliant: 'The name conveys the inputs, result and externally observable effects; transparent caching may preserve read semantics.',
@@ -100,6 +100,13 @@ export const RULES = Object.freeze({
     title: '追加・変更した動作と失敗経路を、壊れたら落ちるテストで確かめている',
     criteria: 'Use relatedTests, the changed tests that belong to this file, together with the patch. For a source file, list each condition, calculation and failure path the patch adds or alters, then look for an assertion in relatedTests that would fail if that path returned a wrong value, skipped its effect or reported success. For a test file, judge its own added tests. Flag only what is visible: an added branch or failure path that no supplied assertion distinguishes from the ordinary path; assertions limited to truthiness, type, existence, array length or absence of an exception while the changed result has a specific expected value; an assertion that compares a value with itself or repeats the implementation; a mocked unit whose mock is the only thing asserted. Asserting a thrown error, a status code, a persisted row or a concrete returned value is adequate. Do not demand exhaustive combinations, coverage percentages or a particular framework. When relatedTests is empty choose compliant: a separate deterministic gate decides that case. Renames, moves, comments, types, styling and configuration need no test.',
     direction: '追加した条件と失敗経路ごとに、結果が間違えば失敗する具体的な期待値の検証を足す。'
+  },
+  'observability-privacy': {
+    compliant: 'Logs, breadcrumbs and error reports of the changed path carry only codes, counts, enumerations, templates and correlation IDs, and a new entry point or failure path stays reported and traceable, or the change touches none of these.',
+    violation: 'The change writes personal data, user-entered text, a credential, a whole request or an unmasked exception to a log, breadcrumb, ticket, notification or monitoring call, or it removes or omits the monitoring or correlation that the surrounding entry point uses.',
+    title: '個人情報を出さずに、失敗を検知・追跡できる',
+    criteria: 'Follow every value that the patch passes to a log call, breadcrumb, monitoring SDK, ticket, notification or external error report. Flag names, e-mail addresses, phone numbers, postal addresses, birth dates, messages, transcripts, search words, tokens, cookies, whole request, user or row objects, URLs with their query, and exception messages or stacks that can quote such input, also when the field has a harmless name such as label, detail, context or subject. Passing through sanitizeFields, sanitizeText, maskSensitiveText, describeError, BaynexPrivacy or the monitoring SDK reportError is adequate masking. Random telemetry identifiers (traceId, requestId, sessionId), internal record IDs, status codes, error classes and counts are allowed. Also flag a changed Worker fetch, scheduled or queue handler, app start-up or background task that loses observeFetch, the monitoring wrapper, installGlobalHandlers or the incoming trace ID, and a new failure path of such an entry point that is neither reported, returned nor rethrown. Text stored as the product\'s own business data is not a log. Do not demand logging in pure functions or tests.',
+    direction: '許可した項目だけを構造化ロガーか監視SDKへ渡し、入口の監視と相関IDを保つ。'
   }
 });
 
