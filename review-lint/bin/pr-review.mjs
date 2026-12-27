@@ -28,7 +28,7 @@ const regular = mode => ['000000', '100644', '100755'].includes(mode);
 export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null, withholdCredentials = false, format = null }) {
   const [
     { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy, sectionsOf },
-    { createTransport, validateResponse }, , { geminiRequestBytes, liveDecisionTransport, reviewGeminiPlan }, , { git }, { compactQuestion, compactQuestionGuide, stablePrefix },
+    { createTransport, validateResponse }, , { geminiRequestBytes, liveDecisionTransport, reviewGeminiPlan }, , { git }, { compactQuestion, compactQuestionGuide, FULLY_WORDED_RULES, stablePrefix },
     { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
     { MAX_DIFF_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
     { generatedPath, matches, redactSensitive, secretPath, sensitiveText }, { LintError }, { sourceExtension },
@@ -100,7 +100,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
     expandedEvidence.push({ ...wider, hunkVersions: smallHunkVersions(wider.patch) });
     for (const rule of rules) {
       const name = id + '_' + rule.rule.replaceAll('-', '_');
-      questions.push(compact ? compactQuestion(name, rule.rule) : { type: 'choice', name, instructions: `Evaluate change ${id} under ${rule.rule}.`,
+      questions.push(compact && !FULLY_WORDED_RULES.includes(rule.rule) ? compactQuestion(name, rule.rule) : { type: 'choice', name, instructions: `Evaluate change ${id} under ${rule.rule}.`,
         choices: ['compliant', 'violation', 'insufficient_context'].map(value => ({
           value, description: RULES[rule.rule][value] || 'Relevant evidence is missing or conflicts, preventing a reliable decision on this rule.',
         })) });
