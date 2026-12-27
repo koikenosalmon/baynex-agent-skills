@@ -56,6 +56,10 @@ async function copyHarnessFixture(baseDir) {
     join(repoRoot, '.github/workflows/storybook-gate.yml'),
     join(baseDir, '.github/workflows/storybook-gate.yml'),
   );
+  await cp(
+    join(repoRoot, '.github/workflows/release-promotion.yml'),
+    join(baseDir, '.github/workflows/release-promotion.yml'),
+  );
   await cp(join(repoRoot, 'harness-export-manifest.json'), join(baseDir, 'harness-export-manifest.json'));
   return pathToFileURL(`${baseDir}/`);
 }
@@ -117,8 +121,8 @@ test('common harness validator passes on valid layout and rejects drift, workflo
 
   const rulesPath = join(base, 'review-lint/lib/rules.mjs');
   const origRules = await readFile(rulesPath, 'utf8');
-  await writeFile(rulesPath, origRules.replace("RUBRIC_VERSION = '2.4.0'", "RUBRIC_VERSION = '2.3.0'"));
-  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.4\.0/);
+  await writeFile(rulesPath, origRules.replace("RUBRIC_VERSION = '2.7.0'", "RUBRIC_VERSION = '2.3.0'"));
+  await assert.rejects(() => validateCommonHarnessLayout(fixtureUrl), /RUBRIC_VERSION 2\.7\.0/);
   await writeFile(rulesPath, origRules);
 
   // 4b. Reject MCP design review regressions (non-executable CLI/MCP server or missing R-COP-09 / R-LAY-14 guidance).

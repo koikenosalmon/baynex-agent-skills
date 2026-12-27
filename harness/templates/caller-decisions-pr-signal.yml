@@ -2,27 +2,30 @@ name: Decisions PR Review Signal
 
 on:
   pull_request:
-    # Set to [dev] if this repository's default branch is dev (supports main / dev).
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Release branches carry the daily work; replace main with dev if that is the default branch.
+    branches: [main, 'release*']
+    # edited: a pull request moved to another base keeps its commit and still needs a review.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
   contents: read
 
 concurrency:
-  group: decisions-pr-signal-${{ github.event.pull_request.number }}
+  # An edited title or description signals nothing, so it must not cancel the signal of the commit just pushed.
+  group: decisions-pr-signal-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   signal:
     name: Signal eligible same-repo PR
     if: >-
+      (github.event.action != 'edited' || github.event.changes.base) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft &&
       !startsWith(github.head_ref, 'canary/') &&
       !contains(github.event.pull_request.labels.*.name, 'canary-probe') &&
       !contains(github.event.pull_request.labels.*.name, 'do-not-merge')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_LIGHT_RUNNER || '["ubicloud-standard-2"]') }}
     timeout-minutes: 3
     steps:
       - name: Record eligible PR signal metadata

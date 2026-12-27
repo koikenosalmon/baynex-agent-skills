@@ -145,6 +145,259 @@ export function matchPathPattern(relPath, rawPattern) {
   return new RegExp(regexStr).test(normRel);
 }
 
+const DEFAULT_UI_DESIGN_EXTENSIONS = new Set(['.dart', '.tsx', '.jsx', '.vue', '.svelte', '.css', '.scss']);
+const DEFAULT_UI_DESIGN_INCLUDE_PATHS = ['**/presentation/**', 'lib/**', 'native/lib/**', 'src/components/**', 'apps/**'];
+const DEFAULT_UI_RAW_SPINNERS = ['CircularProgressIndicator', 'LinearProgressIndicator', 'CupertinoActivityIndicator'];
+const DEFAULT_UI_LEGACY_WIDGETS = ['LessonCard', 'LessonButton', 'LessonFeedback', 'LessonTokens'];
+const DEFAULT_UI_ALLOWED_COLORS = ['Colors.transparent'];
+const DEFAULT_UI_ALLOWED_SPACING = [0, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48];
+const DEFAULT_UI_MIN_FONT_SIZE = 11;
+const DEFAULT_UI_REPLACEMENTS = Object.freeze({
+  'UI-DS-RAW-SPINNER': 'Use design-system loading components (e.g. LpLoadingView / LpLoadingBar / LpSkeleton*)',
+  'UI-DS-LEGACY-WIDGET': 'Use current design-system components (e.g. LpScaffold / LpCard / LpButton)',
+  'UI-DS-RAW-COLOR': 'Use semantic color tokens (e.g. context.lp.*)',
+  'UI-DS-RAW-TEXTSTYLE': 'Use typography tokens or metric components (e.g. context.lp.text.* / LpMoneyText)',
+  'UI-DS-OFFGRID-SPACE': 'Use spacing grid tokens (e.g. LpSpace.*)',
+});
+
+function escapeRegexLiteral(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeIgnoreRuleEntries(rawRules) {
+  const entries = [];
+  if (!Array.isArray(rawRules)) return entries;
+  for (const entry of rawRules) {
+    if (typeof entry === 'string' && entry.trim()) {
+      entries.push({ path: null, rules: [entry.trim()] });
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const path = typeof entry.path === 'string' && entry.path.trim() ? entry.path.trim() : null;
+      const rules = [];
+      if (typeof entry.rule === 'string' && entry.rule.trim()) rules.push(entry.rule.trim());
+      if (Array.isArray(entry.rules)) {
+        for (const r of entry.rules) {
+          if (typeof r === 'string' && r.trim()) rules.push(r.trim());
+        }
+      }
+      if (rules.length > 0) entries.push({ path, rules });
+    }
+  }
+  return entries;
+}
+
+export function loadUiDesignGuardConfig(repoRoot) {
+  const manifestAbs = resolve(repoRoot, OPS_MANIFEST_PATH);
+  if (!existsSync(manifestAbs) || !lstatSync(manifestAbs).isFile()) return null;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestAbs, 'utf8'));
+    const cfg = manifest?.uiDesignGuard;
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
+    if (cfg.enabled === false) return null;
+    const includePaths = Array.isArray(cfg.includePaths) && cfg.includePaths.length > 0
+      ? cfg.includePaths.filter((p) => typeof p === 'string' && p.trim())
+      : [...DEFAULT_UI_DESIGN_INCLUDE_PATHS];
+    const ignorePaths = Array.isArray(cfg.ignorePaths)
+      ? cfg.ignorePaths.filter((p) => typeof p === 'string' && p.trim())
+      : [];
+    const ignoreRules = normalizeIgnoreRuleEntries(cfg.ignoreRules);
+    const allowedColors = new Set(
+      Array.isArray(cfg.allowedColors)
+        ? cfg.allowedColors.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim().toLowerCase())
+        : DEFAULT_UI_ALLOWED_COLORS.map((c) => c.toLowerCase()),
+    );
+    const allowedSpacing = new Set(
+      Array.isArray(cfg.allowedSpacing)
+        ? cfg.allowedSpacing.filter((n) => typeof n === 'number' && Number.isFinite(n))
+        : DEFAULT_UI_ALLOWED_SPACING,
+    );
+    const minFontSize = typeof cfg.minFontSize === 'number' && Number.isFinite(cfg.minFontSize) && cfg.minFontSize > 0
+      ? cfg.minFontSize
+      : DEFAULT_UI_MIN_FONT_SIZE;
+    const rawSpinners = Array.isArray(cfg.rawSpinners)
+      ? cfg.rawSpinners.filter((s) => typeof s === 'string' && s.trim())
+      : [...DEFAULT_UI_RAW_SPINNERS];
+    const legacyWidgets = Array.isArray(cfg.legacyWidgets)
+      ? cfg.legacyWidgets.filter((s) => typeof s === 'string' && s.trim())
+      : [...DEFAULT_UI_LEGACY_WIDGETS];
+    const replacements = {
+      ...DEFAULT_UI_REPLACEMENTS,
+      ...(cfg.replacements && typeof cfg.replacements === 'object' && !Array.isArray(cfg.replacements) ? cfg.replacements : {}),
+    };
+    return {
+      includePaths,
+      ignorePaths,
+      ignoreRules,
+      allowedColors,
+      allowedSpacing,
+      minFontSize,
+      rawSpinners,
+      legacyWidgets,
+      replacements,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getDiffAddedLinesByFile(repoRoot, base, relFiles) {
+  const added = new Map();
+  if (!base || relFiles.length === 0 || !existsSync(join(repoRoot, '.git'))) return added;
+  try {
+    const raw = execFileSync(
+      'git',
+      ['diff', '--unified=0', `${base}...HEAD`, '--', ...relFiles],
+      { cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+    );
+    let currentFile = null;
+    let newLine = 0;
+    for (const line of raw.split(/\r?\n/)) {
+      if (line.startsWith('+++ b/')) {
+        currentFile = line.slice('+++ b/'.length).trim();
+        if (!added.has(currentFile)) added.set(currentFile, new Set());
+      } else if (line.startsWith('@@ ')) {
+        const m = /\+([0-9]+)(?:,([0-9]+))?/.exec(line);
+        if (m) newLine = Number(m[1]);
+      } else if (currentFile && line.startsWith('+') && !line.startsWith('+++')) {
+        added.get(currentFile).add(newLine);
+        newLine += 1;
+      }
+    }
+  } catch {
+    // Fall back to scanning full file if diff fails
+  }
+  return added;
+}
+
+function isCommentLine(trimmed) {
+  return trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*') || trimmed.startsWith('<!--');
+}
+
+function isUiDesignRuleIgnored(finding, guardCfg) {
+  if (guardCfg.ignorePaths.some((p) => matchPathPattern(finding.file, p))) return true;
+  return guardCfg.ignoreRules.some((entry) => {
+    if (entry.path && !matchPathPattern(finding.file, entry.path)) return false;
+    return entry.rules.some((rule) => rule === '*' || rule === finding.kind);
+  });
+}
+
+export function scanUiDesignGuardInText(relPath, text, guardCfg, { spacingLinesOnly = null } = {}) {
+  const failures = [];
+  if (!guardCfg) return failures;
+  const ext = extname(relPath).toLowerCase();
+  if (!DEFAULT_UI_DESIGN_EXTENSIONS.has(ext)) return failures;
+  if (IS_TEST_OR_FIXTURE_PATH.test(relPath) || IS_DOC_PATH.test(relPath) || GENERATED_FILE.test(relPath)) {
+    return failures;
+  }
+  if (!guardCfg.includePaths.some((p) => matchPathPattern(relPath, p))) return failures;
+  if (guardCfg.ignorePaths.some((p) => matchPathPattern(relPath, p))) return failures;
+
+  const spinnerRe = guardCfg.rawSpinners.length > 0
+    ? new RegExp(`\\b(?:${guardCfg.rawSpinners.map(escapeRegexLiteral).join('|')})\\b`)
+    : null;
+  const legacyRe = guardCfg.legacyWidgets.length > 0
+    ? new RegExp(`\\b(?:${guardCfg.legacyWidgets.map(escapeRegexLiteral).join('|')})\\b`)
+    : null;
+  const rawColorRe = /\bColor\(\s*(0x[0-9a-fA-F]{6,8})\s*\)|\bColors\.([A-Za-z0-9_]+)/g;
+  const rawTextStyleRe = /\bTextStyle\s*\(/;
+  const dartFontSizeRe = /\bfontSize\s*:\s*([0-9]+(?:\.[0-9]+)?)\b/g;
+  const cssFontSizeRe = /\bfont-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px\b/gi;
+  const edgeInsetsRe = /\bEdgeInsets\.(?:all|symmetric|only|fromLTRB)\s*\(([^)]*)\)/g;
+  const sizedBoxRe = /\bSizedBox\s*\([^)]*\b(?:width|height)\s*:\s*([0-9]+(?:\.[0-9]+)?)\b/g;
+  const cssSpaceRe = /\b(?:padding|margin|gap)(?:-(?:top|right|bottom|left))?\s*:\s*([^;]+)/gi;
+  const pxLiteralRe = /\b([0-9]+(?:\.[0-9]+)?)px\b/gi;
+
+  const emit = (kind, line, snippet) => {
+    const replacement = guardCfg.replacements[kind] || DEFAULT_UI_REPLACEMENTS[kind] || 'Use design-system token';
+    const finding = {
+      kind,
+      file: relPath,
+      line,
+      detail: `${snippet} -> ${replacement}`,
+    };
+    if (!isUiDesignRuleIgnored(finding, guardCfg)) {
+      failures.push(finding);
+    }
+  };
+
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNo = i + 1;
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed || isCommentLine(trimmed)) continue;
+    if (line.includes('ui-design-guard:allow')) continue;
+
+    if (spinnerRe) {
+      const m = spinnerRe.exec(line);
+      if (m) emit('UI-DS-RAW-SPINNER', lineNo, m[0]);
+    }
+    if (legacyRe) {
+      const m = legacyRe.exec(line);
+      if (m) emit('UI-DS-LEGACY-WIDGET', lineNo, m[0]);
+    }
+
+    rawColorRe.lastIndex = 0;
+    for (const m of line.matchAll(rawColorRe)) {
+      const token = m[0].replace(/\s+/g, '');
+      if (guardCfg.allowedColors.has(token.toLowerCase())) continue;
+      if (m[1] && guardCfg.allowedColors.has(m[1].toLowerCase())) continue;
+      emit('UI-DS-RAW-COLOR', lineNo, token);
+    }
+
+    if (rawTextStyleRe.test(line)) {
+      emit('UI-DS-RAW-TEXTSTYLE', lineNo, 'TextStyle(');
+    } else {
+      dartFontSizeRe.lastIndex = 0;
+      for (const m of line.matchAll(dartFontSizeRe)) {
+        const size = Number(m[1]);
+        if (Number.isFinite(size) && size < guardCfg.minFontSize) {
+          emit('UI-DS-RAW-TEXTSTYLE', lineNo, `fontSize: ${m[1]} (< ${guardCfg.minFontSize})`);
+        }
+      }
+      cssFontSizeRe.lastIndex = 0;
+      for (const m of line.matchAll(cssFontSizeRe)) {
+        const size = Number(m[1]);
+        if (Number.isFinite(size) && size < guardCfg.minFontSize) {
+          emit('UI-DS-RAW-TEXTSTYLE', lineNo, `font-size: ${m[1]}px (< ${guardCfg.minFontSize}px)`);
+        }
+      }
+    }
+
+    const checkSpacing = !spacingLinesOnly || spacingLinesOnly.has(lineNo);
+    if (checkSpacing) {
+      edgeInsetsRe.lastIndex = 0;
+      for (const m of line.matchAll(edgeInsetsRe)) {
+        for (const numMatch of m[1].matchAll(/(?<![A-Za-z0-9_.])([0-9]+(?:\.[0-9]+)?)(?![A-Za-z0-9_.])/g)) {
+          const val = Number(numMatch[1]);
+          if (Number.isFinite(val) && !guardCfg.allowedSpacing.has(val)) {
+            emit('UI-DS-OFFGRID-SPACE', lineNo, `EdgeInsets value ${numMatch[1]} off grid`);
+          }
+        }
+      }
+      sizedBoxRe.lastIndex = 0;
+      for (const m of line.matchAll(sizedBoxRe)) {
+        const val = Number(m[1]);
+        if (Number.isFinite(val) && !guardCfg.allowedSpacing.has(val)) {
+          emit('UI-DS-OFFGRID-SPACE', lineNo, `SizedBox value ${m[1]} off grid`);
+        }
+      }
+      if (ext === '.css' || ext === '.scss') {
+        cssSpaceRe.lastIndex = 0;
+        for (const m of line.matchAll(cssSpaceRe)) {
+          pxLiteralRe.lastIndex = 0;
+          for (const pxMatch of m[1].matchAll(pxLiteralRe)) {
+            const val = Number(pxMatch[1]);
+            if (Number.isFinite(val) && !guardCfg.allowedSpacing.has(val)) {
+              emit('UI-DS-OFFGRID-SPACE', lineNo, `${pxMatch[1]}px off grid`);
+            }
+          }
+        }
+      }
+    }
+  }
+  return failures;
+}
+
 export function loadQualityGateAllowlist(repoRoot) {
   const empty = { ignorePaths: [], ignoreRules: [] };
   const manifestAbs = resolve(repoRoot, OPS_MANIFEST_PATH);
@@ -156,24 +409,7 @@ export function loadQualityGateAllowlist(repoRoot) {
     const ignorePaths = Array.isArray(qg.ignorePaths)
       ? qg.ignorePaths.filter((p) => typeof p === 'string' && p.trim())
       : [];
-    const ignoreRules = [];
-    if (Array.isArray(qg.ignoreRules)) {
-      for (const entry of qg.ignoreRules) {
-        if (typeof entry === 'string' && entry.trim()) {
-          ignoreRules.push({ path: null, rules: [entry.trim()] });
-        } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-          const path = typeof entry.path === 'string' && entry.path.trim() ? entry.path.trim() : null;
-          const rules = [];
-          if (typeof entry.rule === 'string' && entry.rule.trim()) rules.push(entry.rule.trim());
-          if (Array.isArray(entry.rules)) {
-            for (const r of entry.rules) {
-              if (typeof r === 'string' && r.trim()) rules.push(r.trim());
-            }
-          }
-          if (rules.length > 0) ignoreRules.push({ path, rules });
-        }
-      }
-    }
+    const ignoreRules = normalizeIgnoreRuleEntries(qg.ignoreRules);
     return { ignorePaths, ignoreRules };
   } catch {
     return empty;
@@ -263,6 +499,12 @@ function isPlaceholderToken(token) {
   return false;
 }
 
+// Tests need token-shaped values to prove redaction. A value that names itself synthetic or counts up is not a leak.
+function isSyntheticFixtureToken(token) {
+  return splitIdentifierTokens(token).some((part) => SAFE_FIXTURE_VALUE_TOKENS.has(part) || part === 'secret')
+    || /1234567|abcdefg/i.test(token);
+}
+
 function isCredentialKeyName(key) {
   if (!CREDENTIAL_KEY_SUFFIX.test(key)) return false;
   const tokens = splitIdentifierTokens(key);
@@ -343,6 +585,7 @@ export function scanSecretsInText(relPath, text) {
       const match = regex.exec(line);
       if (!match) continue;
       if (isPlaceholderToken(match[0])) continue;
+      if (testOrFixture && isSyntheticFixtureToken(match[0])) continue;
       if (rule === 'google_api_key') {
         if (firebaseClient) continue;
         if (docFile) {
@@ -383,7 +626,11 @@ export function scanSecretsInText(relPath, text) {
 export async function runQualityGate({ target = process.cwd(), staged = false, base = null } = {}) {
   const repoRoot = resolve(target);
   const allowlist = loadQualityGateAllowlist(repoRoot);
+  const uiDesignGuard = loadUiDesignGuardConfig(repoRoot);
   const files = collectFiles(repoRoot, { staged, base });
+  // With a base, only lines the change adds are judged; older findings are not blamed on it.
+  const diffAddedLines = base ? getDiffAddedLinesByFile(repoRoot, base, files) : null;
+  const isAdded = (rel, line) => !diffAddedLines || !line || Boolean(diffAddedLines.get(rel)?.has(line));
   const failures = [];
   const warnings = [];
   const jsFiles = [];
@@ -409,10 +656,18 @@ export async function runQualityGate({ target = process.cwd(), staged = false, b
     const text = bytes.toString('utf8');
     const scanned = NPMRC_FILE.test(rel) ? scanNpmrcContent(rel, text) : scanSecretsInText(rel, text);
     for (const item of scanned.failures) {
-      if (!isAllowlistedFinding(item, allowlist)) failures.push(item);
+      if (isAdded(rel, item.line) && !isAllowlistedFinding(item, allowlist)) failures.push(item);
     }
     for (const item of scanned.warnings) {
       if (!isAllowlistedFinding(item, allowlist)) warnings.push(item);
+    }
+
+    if (uiDesignGuard) {
+      const spacingLinesOnly = diffAddedLines && diffAddedLines.has(rel) ? diffAddedLines.get(rel) : null;
+      const uiFindings = scanUiDesignGuardInText(rel, text, uiDesignGuard, { spacingLinesOnly });
+      for (const item of uiFindings) {
+        if (isAdded(rel, item.line) && !isAllowlistedFinding(item, allowlist)) failures.push(item);
+      }
     }
 
     const ext = extname(rel).toLowerCase();

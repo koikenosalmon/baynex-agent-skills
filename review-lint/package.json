@@ -13,6 +13,7 @@
     "@ast-grep/lang-python": "0.0.6",
     "@ast-grep/lang-dart": "0.0.7",
     "ajv": "8.17.1",
-    "picomatch": "4.0.3"
+    "picomatch": "4.0.3",
+    "yaml": "2.8.1"
   }
 }

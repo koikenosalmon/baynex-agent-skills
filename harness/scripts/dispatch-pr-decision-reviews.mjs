@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acceptsBase, carriedReviews, directMergeRefusal, readReleasePolicy } from './release-branches.mjs';
 
 export const SOURCE_EXTENSION_RE = /\.(?:[cm]?[jt]sx?|py|dart|go|rs|swift|java|kt|kts|c|cc|cpp|h|hpp|cs|rb|php|vue|svelte|sh|ex|exs|scala|sql)$/;
 export const CANARY_EXCLUDED_LABELS = Object.freeze(['canary-probe', 'do-not-merge']);
@@ -50,7 +51,7 @@ export function isEligibleNormalPr(pr, { repo, baseBranch = 'main', expectedHead
   if (!Number.isSafeInteger(pr.number) || pr.number < 1) return { eligible: false, reason: 'invalid_pr_number' };
   if (pr.state !== 'open') return { eligible: false, reason: 'pr_not_open' };
   if (pr.draft) return { eligible: false, reason: 'draft_pr_excluded' };
-  if (pr.base?.ref !== baseBranch) return { eligible: false, reason: 'base_branch_mismatch' };
+  if (!acceptsBase(pr.base?.ref, baseBranch)) return { eligible: false, reason: 'base_branch_mismatch' };
   if (!repo || pr.head?.repo?.full_name !== repo) return { eligible: false, reason: 'fork_pr_excluded' };
   if (!SHA_RE.test(pr.head?.sha || '')) return { eligible: false, reason: 'invalid_head_sha' };
   if (expectedHeadSha && pr.head.sha !== expectedHeadSha) return { eligible: false, reason: 'stale_head_sha' };
@@ -69,6 +70,12 @@ export function hasReviewableSourceChange(changedFiles = []) {
     );
   });
 }
+
+// Settings that decide what CI runs, how often and where. They carry no source extension, so without this list a
+// workflow-only pull request was reported as reviewed without anyone reading it. Kept in step with isCiFile in review-lint.
+const CI_CONFIG_RE = /^\.github\/workflows\/[^/]+\.ya?ml$|^\.github\/actions\/.+\/action\.ya?ml$|^\.baynex\/ci-policy\.json$|^package\.json$|^(?:\.circleci\/|\.buildkite\/|\.gitlab-ci\.ya?ml$|\.travis\.ya?ml$|bitrise\.ya?ml$|codemagic\.ya?ml$|azure-pipelines\.ya?ml$|\.drone\.ya?ml$|\.cirrus\.ya?ml$|Jenkinsfile$)/;
+export const hasCiConfigChange = (changedFiles = []) =>
+  changedFiles.some((file) => CI_CONFIG_RE.test(String(file || '').replaceAll('\\', '/').trim()));
 
 /**
  * Pure BX-182 planner deciding which Decision AI workflows to dispatch or mark cleanly
@@ -103,7 +110,7 @@ export function planPortablePrDecisionDispatches({
   // Layer 1: Decisions code diff review
   if (alreadyCovered(codeDiffContext)) {
     skipped.push({ layer: 'codeDiff', reason: 'status_already_present' });
-  } else if (hasSource) {
+  } else if (hasSource || hasCiConfigChange(normalizedFiles)) {
     dispatches.push({
       layer: 'codeDiff',
       workflowFile: codeDiffWorkflowFile,
@@ -185,10 +192,10 @@ async function resolveTargetPr({ repo, baseBranch, headBranch, headSha, prNumber
 
   if (headBranch) {
     const owner = repo.split('/')[0];
-    const query = `repos/${repo}/pulls?state=open&base=${encodeURIComponent(baseBranch)}&head=${encodeURIComponent(`${owner}:${headBranch}`)}&per_page=10`;
+    const query = `repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${headBranch}`)}&per_page=10`;
     const list = ghJson(['api', query], env, cwd);
     if (Array.isArray(list)) {
-      const exact = list.find((pr) => !headSha || pr.head?.sha === headSha);
+      const exact = list.find((pr) => acceptsBase(pr.base?.ref, baseBranch) && (!headSha || pr.head?.sha === headSha));
       if (exact) return exact;
     }
   }
@@ -249,7 +256,12 @@ export async function dispatchPrDecisionReviews(env = process.env, { cwd = proce
     (env.DISPATCH_E2E_SECURITY !== 'false' &&
       existsSync(path.join(cwd, '.github/workflows', e2eSecurityWorkflowFile)));
 
-  const plan = planPortablePrDecisionDispatches({
+  const codeDiffContext = DEFAULT_WORKFLOWS.codeDiff.context, contexts = [codeDiffContext, ...(enableE2eSecurity ? [DEFAULT_WORKFLOWS.e2eSecurity.context] : [])];
+  // `error`, not `failure`: after the base was changed the same commit is reviewed normally.
+  const refusal = directMergeRefusal(pr, readReleasePolicy(cwd));
+  const carried = refusal ? null : await carriedReviews({ api: async route => ghJson(['api', route], env, cwd), repo, pr, contexts, defaultBranch: baseBranch });
+  const plan = refusal ? { dispatches: [], statusesToPublish: [{ context: codeDiffContext, state: 'error', description: refusal }] }
+    : carried ? { dispatches: [], statusesToPublish: carried } : planPortablePrDecisionDispatches({
     prNumber: pr.number,
     changedFiles,
     existingStatuses,

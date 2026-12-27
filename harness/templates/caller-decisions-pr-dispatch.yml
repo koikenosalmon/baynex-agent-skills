@@ -10,6 +10,8 @@ permissions:
   actions: write
   pull-requests: read
   statuses: write
+  # Read when a promotion pull request takes over the reviews of the changes it carries.
+  checks: read
 
 concurrency:
   group: decisions-pr-dispatch-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
@@ -26,7 +28,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       !startsWith(github.event.workflow_run.head_branch, 'canary/')
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2
     timeout-minutes: 5
     steps:
       - name: Check out trusted default branch

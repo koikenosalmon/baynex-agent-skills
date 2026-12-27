@@ -1,0 +1,80 @@
+name: Release promotion
+
+# Merges a release branch into the default branch after every delivery of its head commit succeeded. The caller starts it
+# on a push to the branch and again when a delivery workflow completes. Rules: harness/RELEASE_BRANCH_FLOW_GUIDE.md
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: Release branch (release1.0.0)
+        required: true
+        type: string
+      sha:
+        description: Delivered commit
+        required: true
+        type: string
+      deploy-workflows:
+        description: Comma-separated workflow files that distribute or deploy a release
+        required: true
+        type: string
+      required-checks:
+        description: Check names, one per line or comma-separated, that every change must have passed on its way into the release branch
+        required: true
+        type: string
+      runs-on:
+        description: JSON array of runner labels
+        required: false
+        type: string
+        default: '["ubuntu-24.04"]'
+      kit-repository:
+        description: Public harness kit repository hosting scripts
+        required: false
+        type: string
+        default: "koikenosalmon/baynex-agent-skills"
+      kit-ref:
+        description: Git ref of the kit repository
+        required: false
+        type: string
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-promotion-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Merge the deployed release into the default branch
+    if: github.event_name != 'pull_request' && startsWith(inputs.branch, 'release')
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    steps:
+      # Only the kit is checked out: no code of the release runs with the write permission.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.kit-repository }}
+          ref: ${{ inputs.kit-ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check every change and merge the deployed commit
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REQUIRED: ${{ inputs.required-checks }}
+          RELEASE_BRANCH: ${{ inputs.branch }}
+          DELIVERED: ${{ inputs.sha }}
+          DEPLOY_WORKFLOWS: ${{ inputs.deploy-workflows }}
+        run: |
+          node harness/scripts/promote-release.mjs --direct --base "$DEFAULT_BRANCH" --branch "$RELEASE_BRANCH" \
+            --sha "$DELIVERED" --required "$REQUIRED" --deploy-workflows "$DEPLOY_WORKFLOWS"

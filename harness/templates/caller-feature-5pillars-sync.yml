@@ -26,6 +26,7 @@ jobs:
       kit-ref: main
       manifest-path: ".baynex/spec-manifest.json"
       run-manifest: true
+      runner: ubicloud-standard-2
       # Spec rules: extracted from `@baynex-spec <featureKey> <functional|non_functional> <ruleId>: <text>` source comments
       # spec-index-path: ".harness-stash/spec-index.json"
       # Test Assurance: without test-command and test-report-path no test result reaches Baynex
@@ -35,7 +36,8 @@ jobs:
       # test-format: "vitest"
       # fail-on-test-failure: true
       # fail-on-missing-rule-links: true
-      test-sync-mode: "full_sync"
+      # full_sync only in a daily `schedule` on the Mac mini, never per merge
+      test-sync-mode: "delta"
       run-explainers: ${{ inputs.run-explainers || false }}
       explainer-major: ${{ inputs.explainer-major || '' }}
       # Interactive Storybook screens are checked and published by caller-storybook-gate.yml

@@ -398,12 +398,13 @@ export async function main(argv, deps = {}) {
     }
 
     if (platform === 'darwin' && Number.isFinite(minFreeSwapMb) && minFreeSwapMb > 0) {
+      const isSwapPressured = (info) => Boolean(info && info.totalMb > 0 && info.freeMb < minFreeSwapMb);
       const swap = await readSwapUsage({ platform, exec });
-      if (swap && swap.freeMb < minFreeSwapMb) {
+      if (isSwapPressured(swap)) {
         // Attempt idle simulator cleanup once before failing closed on swap pressure.
         await cleanupIdleSimulators({ platform, env, exec });
         const rechecked = await readSwapUsage({ platform, exec });
-        if (rechecked && rechecked.freeMb < minFreeSwapMb) {
+        if (isSwapPressured(rechecked)) {
           err(JSON.stringify({
             error: 'mac_memory_pressure',
             slot,

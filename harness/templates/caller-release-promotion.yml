@@ -1,0 +1,33 @@
+name: Release Promotion
+
+# release<version> → distribution and production → automatic merge into main. Only for apps whose releaseFlow is internal.
+on:
+  push:
+    branches: ['release*']
+  workflow_run:
+    workflows: ['<delivery workflow name>']
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release'))
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    uses: koikenosalmon/baynex-agent-skills/.github/workflows/release-promotion.yml@main
+    with:
+      branch: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+      sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+      deploy-workflows: <delivery workflow file>.yml
+      required-checks: Decisions code diff review
+      runs-on: '["self-hosted","macOS","ARM64","mac-mini-<repository>"]'
+      kit-repository: koikenosalmon/baynex-agent-skills
+      kit-ref: main

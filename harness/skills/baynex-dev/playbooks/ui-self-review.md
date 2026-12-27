@@ -20,8 +20,10 @@
 1. **ローカル CLI から投げる（モックアップ・実画面スクショ共通）**:
    ```sh
    node .baynex/harness/scripts/design-review.mjs \
-     --image ./path/to/mockup-or-screenshot.png \
-     --viewport 390x844 \
+     --image ./path/to/mockup-or-screenshot.png --viewport 390x844 --role mockup \
+     --image ./path/to/current-app.png --viewport 390x844 --role reference \
+     --project-id "<プロジェクトID>" \
+     --request-text "<依頼の原文>" \
      --stage mockup \
      --project-name "<プロジェクト名>" \
      --screen "<画面名>" \
@@ -30,7 +32,8 @@
      --design-context "<プロジェクト固有のデザイン方針>"
    ```
 2. **MCP ツールから直接呼ぶ（Claude / Codex / Antigravity / Orca）**:
-   - `review_design` に `images`（または stdio MCP の `imagePaths` / `imageFiles`）・`mediaIds`・`workItemId`・`code`・`diff` とプロジェクト文脈（`projectId`, `projectName`, `targetAudience`, `screenPurpose`, `designContext`, `projectRules`, `stage`）を渡す。
+   - `review_design` に `images`（または stdio MCP の `imagePaths` / `imageFiles`）・`mediaIds`・`workItemId`・`code`・`diff` とプロジェクト文脈（`projectId`, `projectName`, `targetAudience`, `screenPurpose`, `designContext`, `projectRules`, `requestText`, `ownerFeedback`, `stage`）を渡す。
+   - **今のアプリの画面（`role: reference`）と依頼の原文は必須。** 直近のオーナーの指摘は自動で質問になり、直っていなければ不合格になる。`attention` に `fresh_eyes_required` が出たら、同じ直し方を続けず別の担当・別の案で見直す（詳細: `.baynex/harness/DESIGN_REVIEW_MCP.md` §2）。
    - NO（`blockingIssues`）が返った場合は、返却されたルール ID・判定基準・`remediationGuidance` をもとに呼び出し側エージェント（Antigravity 等）自身が画面とコードを調査・修正して再実行し、`readyForOwner: true` の `reviewId` を提示メッセージや PR 本文へ添える。
 
 ## 2. レビュー手順（別視点の専門家サブエージェントに募る）

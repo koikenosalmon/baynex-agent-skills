@@ -1,0 +1,15 @@
+{
+  "$comment": "Read from the trusted default branch only. Rules: review-lint/lib/ci-cost-guard.mjs, guide: harness/CI_COST_GUARD_GUIDE.md",
+  "version": 1,
+  "defaultBranch": "main",
+  "releaseFlow": "unset",
+  "publicRepository": true,
+  "exceptions": [
+    {
+      "file": ".github/workflows/app-distribution.yml",
+      "rule": "ci-paid-runner-size",
+      "reason": "Reusable distribution workflow: the matrix holds one entry per app the calling repository configures, on the runner that repository names.",
+      "expires": "2027-06-30"
+    }
+  ]
+}

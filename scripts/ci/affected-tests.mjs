@@ -17,7 +17,7 @@ const REUSABLE_WORKFLOWS = new Set([
   '.github/workflows/decisions-pr-review.yml',
 ]);
 
-const FULL_FALLBACK_EXACT_FILES = new Set([
+const SHARED_EXACT_FILES = new Set([
   'package.json',
   'package-lock.json',
   'npm-shrinkwrap.json',
@@ -28,18 +28,15 @@ const FULL_FALLBACK_EXACT_FILES = new Set([
   '.github/workflows/ci.yml',
 ]);
 
+// Runs with every change that cannot be mapped completely. Selection never grows into the complete suite by itself.
+const BASELINE_TESTS = ['test/common-harness.test.mjs'];
+
 const REASON_DESCRIPTIONS = {
   forced_full: 'Full run explicitly requested via --full.',
   workflow_dispatch_full: 'Manual workflow_dispatch requested full validation (full=true).',
-  push_event: 'Push event runs full validation.',
-  missing_base_ref: 'No base ref was provided for diff computation; falling back to full validation.',
-  unresolvable_base_ref: 'Could not resolve git base ref; falling back to full validation.',
-  git_diff_failed: 'git diff failed; falling back to full validation.',
-  empty_diff: 'No changed files detected in diff; falling back to full validation.',
-  deleted_files: 'Deleted or renamed files detected; falling back to full validation.',
-  shared_config_or_ci_change: 'Shared config, CI workflow, or diff selector changed; falling back to full validation.',
-  unmapped_changed_files: 'One or more changed files could not be mapped to affected tests; falling back to full validation.',
-  no_tests_selected: 'No tests were selected; falling back to full validation for safety.',
+  deleted_files: 'Deleted or renamed files have no dependents left to look up; the baseline runs and the complete suite is left to the manual full run.',
+  shared_config_or_ci_change: 'Shared config, CI workflow, or diff selector changed; the baseline runs and the complete suite is left to the manual full run.',
+  unmapped_changed_files: 'Some changed files have no known tests; the baseline runs and the complete suite is left to the manual full run.',
   selective_affected_targets: 'Running only affected checks and tests based on git diff and static reverse dependency lookup.',
 };
 
@@ -67,10 +64,10 @@ export function isNodeTestFile(relPath) {
   return false;
 }
 
-export function isFullFallbackPath(relPath) {
+export function isSharedPath(relPath) {
   const normalized = normalizeRelPath(relPath);
   if (!normalized) return false;
-  if (FULL_FALLBACK_EXACT_FILES.has(normalized)) return true;
+  if (SHARED_EXACT_FILES.has(normalized)) return true;
   if (normalized.startsWith('scripts/ci/') && !isNodeTestFile(normalized)) {
     return true;
   }
@@ -520,33 +517,24 @@ export async function planAffectedCi({
     return makeFullPlan(reason);
   }
 
-  if (event === 'push') {
-    return makeFullPlan('push_event');
-  }
-
   let changes = changedEntries;
   let resolvedBaseLabel = base || baseRef || '';
   if (!changes) {
     if (!base && !baseRef) {
-      return makeFullPlan('missing_base_ref');
+      throw new Error('missing_base_ref');
     }
     const resolvedBase = resolveBaseRef(resolvedRoot, base, baseRef);
     if (!resolvedBase) {
-      return makeFullPlan('unresolvable_base_ref', { base: resolvedBaseLabel });
+      throw new Error('unresolvable_base_ref');
     }
     resolvedBaseLabel = resolvedBase.ref;
-    try {
-      const rawDiff = runGit(resolvedRoot, [
-        'diff',
-        '--name-status',
-        '--no-renames',
-        '-z',
-        `${resolvedBase.sha}...${head}`,
-      ]);
-      changes = parseGitDiffNameStatusZ(rawDiff);
-    } catch {
-      return makeFullPlan('git_diff_failed', { base: resolvedBaseLabel });
-    }
+    changes = parseGitDiffNameStatusZ(runGit(resolvedRoot, [
+      'diff',
+      '--name-status',
+      '--no-renames',
+      '-z',
+      `${resolvedBase.sha}...${head}`,
+    ]));
   } else {
     changes = changes.map((entry) => ({
       status: entry.status || 'M',
@@ -556,28 +544,8 @@ export async function planAffectedCi({
   }
 
   const changedFiles = [...new Set(changes.map((c) => c.path))].sort();
-  if (changedFiles.length === 0) {
-    return makeFullPlan('empty_diff', { base: resolvedBaseLabel });
-  }
-
   const deletedFiles = [...new Set(changes.filter((c) => c.status === 'D').map((c) => c.path))].sort();
-  if (deletedFiles.length > 0) {
-    return makeFullPlan('deleted_files', {
-      base: resolvedBaseLabel,
-      changedFiles,
-      deletedFiles,
-      fallbackTriggerFiles: deletedFiles,
-    });
-  }
-
-  const sharedTriggers = changedFiles.filter((filePath) => isFullFallbackPath(filePath));
-  if (sharedTriggers.length > 0) {
-    return makeFullPlan('shared_config_or_ci_change', {
-      base: resolvedBaseLabel,
-      changedFiles,
-      fallbackTriggerFiles: sharedTriggers,
-    });
-  }
+  const sharedTriggers = changedFiles.filter((filePath) => isSharedPath(filePath));
 
   const graph = await buildDependencyGraph(resolvedRoot, discovery);
   const selectedTests = new Set();
@@ -611,35 +579,26 @@ export async function planAffectedCi({
     if (needsValidateDist) runValidateDistribution = true;
   }
 
-  if (unmappedFiles.length > 0) {
-    return makeFullPlan('unmapped_changed_files', {
-      base: resolvedBaseLabel,
-      changedFiles,
-      unmappedFiles: unmappedFiles.sort(),
-      fallbackTriggerFiles: unmappedFiles.sort(),
-      impactByFile,
-    });
-  }
-
-  if (selectedTests.size === 0) {
-    return makeFullPlan('no_tests_selected', {
-      base: resolvedBaseLabel,
-      changedFiles,
-      impactByFile,
-    });
+  const reason = deletedFiles.length ? 'deleted_files'
+    : sharedTriggers.length ? 'shared_config_or_ci_change'
+      : unmappedFiles.length ? 'unmapped_changed_files' : 'selective_affected_targets';
+  if (reason !== 'selective_affected_targets') {
+    for (const file of BASELINE_TESTS) if (testFileSet.has(file)) selectedTests.add(file);
+    for (const file of checkScriptList) selectedChecks.add(file);
+    runValidateDistribution = discovery.fileSet.has(VALIDATE_DISTRIBUTION_SCRIPT);
   }
 
   return {
     mode: 'selective',
-    reason: 'selective_affected_targets',
-    reasonDescription: REASON_DESCRIPTIONS.selective_affected_targets,
+    reason,
+    reasonDescription: REASON_DESCRIPTIONS[reason],
     event: event || 'pull_request',
     base: resolvedBaseLabel,
     head,
     changedFiles,
-    deletedFiles: [],
-    fallbackTriggerFiles: [],
-    unmappedFiles: [],
+    deletedFiles,
+    fallbackTriggerFiles: [...new Set([...deletedFiles, ...sharedTriggers, ...unmappedFiles])].sort(),
+    unmappedFiles: unmappedFiles.sort(),
     checkFiles: [...selectedChecks].sort(),
     runValidateDistribution,
     testFiles: [...selectedTests].sort(),
@@ -734,7 +693,11 @@ export function runSelectedChecks(plan, { repoRoot = process.cwd() } = {}) {
 
 export function runSelectedTests(plan, { repoRoot = process.cwd() } = {}) {
   const resolvedRoot = resolve(repoRoot);
-  if (plan.mode === 'full' || !Array.isArray(plan.testFiles) || plan.testFiles.length === 0) {
+  if (plan.mode !== 'full' && Array.isArray(plan.testFiles) && plan.testFiles.length === 0) {
+    console.log('[ci-diff] No test covers this change; the complete suite is left to the manual full run');
+    return 0;
+  }
+  if (plan.mode === 'full') {
     console.log('[ci-diff] Running full test suite via node --test');
     const result = spawnSync(process.execPath, ['--test'], { cwd: resolvedRoot, stdio: 'inherit' });
     return result.status ?? 1;

@@ -1,4 +1,4 @@
-export const E2E_SECURITY_RUBRIC_VERSION = '1.0.0';
+export const E2E_SECURITY_RUBRIC_VERSION = '1.1.0';
 
 export const E2E_SECURITY_RULES = Object.freeze({
   'e2e-auth-bypass': {
@@ -19,13 +19,13 @@ export const E2E_SECURITY_RULES = Object.freeze({
     id: 'e2e-tenant-idor',
     title: 'ファイル跨ぎのテナント／プロジェクト／所有者境界（IDOR）が保たれている',
     compliant:
-      'Tenant, project, repository, or resource ownership scope is verified against the authenticated principal or operator allowlist and consistently enforced across files (for example, DB queries filter by `project_id = ?`, signed URLs bind `projectId` in HMAC, workspace payloads are filtered by authorized `productIds`, or operator endpoints enforce an explicit repository allowlist).',
+      'Tenant, project, repository, or resource ownership scope is verified against the authenticated principal or operator allowlist and consistently enforced across files (for example, DB queries filter by `project_id = ?`; a primary-key lookup verifies ownership of `row.project_id` via an authorization guard or HMAC signature bound to `row.project_id` before returning or mutating the resource; workspace payloads are filtered by authorized `productIds`; or operator endpoints enforce an explicit repository allowlist).',
     violation:
-      'Tenant, project, or resource ownership isolation is missing, ignored, or dropped across files (for example, the handler accepts or forwards `projectId` / `tenantId`, but the downstream repository/DB query omits `WHERE project_id = ?` / `tenant_id = ?` or returns records belonging to another tenant/project without ownership verification).',
+      'Tenant, project, or resource ownership isolation is missing, ignored, or dropped across files (for example, the handler accepts or forwards `projectId` / `tenantId`, but the downstream repository/DB query omits `WHERE project_id = ?` / `tenant_id = ?` and returns or mutates records belonging to another tenant/project without verifying `row.project_id` / ownership).',
     insufficient_context:
       'Handler, service, or repository/persistence code required to verify tenant or ownership scoping is missing from the trace bundle.',
     criteria:
-      'Follow the authenticated tenant/project/owner identity from auth middleware and handler across file boundaries into service and repository/DB query functions. Confirm both that the caller is authorized for the requested `projectId`/`tenantId` and that downstream database queries or lookups strictly scope results by that `project_id`/`tenant_id`/owner predicate. Flag a violation when a downstream repository/store ignores `projectId`/`tenantId`, drops `WHERE project_id = ?`, or allows reading/mutating another tenant\'s record by ID alone (IDOR).',
+      'Follow the authenticated tenant/project/owner identity from auth middleware and handler across file boundaries into service and repository/DB query functions. Confirm both that the caller is authorized for the requested `projectId`/`tenantId` and that resource access is scoped either in the SQL query (`WHERE project_id = ?` / `tenant_id = ?` / owner predicate) or by verifying the fetched row\'s `project_id`/`tenant_id`/owner against the authenticated principal or HMAC binding (returning 401/403/404 on mismatch) before returning or mutating any data. Workspace-wide roles explicitly restricted to `owner`/`admin` (never `member`) may access all projects within the workspace. Flag a violation when a downstream repository/store ignores `projectId`/`tenantId`, drops `WHERE project_id = ?`, or allows reading/mutating another tenant\'s record by ID alone without post-lookup ownership verification (IDOR).',
     direction:
       '認可済みの project_id / tenant_id / 所有者条件をハンドラからリポジトリ・SQL の WHERE 句まで一貫して強制する。',
   },

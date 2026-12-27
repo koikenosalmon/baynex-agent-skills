@@ -7,21 +7,19 @@ import { fileURLToPath } from 'node:url';
 export const CODE_DIFF_COMMENT_MARKER = '<!-- baynex-decisions-pr-review -->';
 
 async function loadDefaultRules() {
-  const candidates = [
-    new URL('../../review-lint/lib/rules.mjs', import.meta.url),
-    new URL('../../packages/baynex-review-lint/lib/rules.mjs', import.meta.url),
-  ];
-  for (const url of candidates) {
-    if (existsSync(fileURLToPath(url))) {
+  const catalog = {};
+  for (const [name, exported] of [['rules.mjs', 'RULES'], ['ci-cost-guard.mjs', 'CI_RULES']]) {
+    for (const url of [new URL(`../../review-lint/lib/${name}`, import.meta.url), new URL(`../../packages/baynex-review-lint/lib/${name}`, import.meta.url)]) {
+      if (!existsSync(fileURLToPath(url))) continue;
       try {
-        const mod = await import(url.href);
-        if (mod?.RULES && typeof mod.RULES === 'object') return mod.RULES;
+        Object.assign(catalog, (await import(url.href))?.[exported]);
+        break;
       } catch {
-        // Fall back to empty rules map when portable review-lint is absent.
+        // Titles are optional: the comment still names the rule when review-lint is absent or not installed.
       }
     }
   }
-  return {};
+  return catalog;
 }
 
 const DEFAULT_RULES = await loadDefaultRules();
@@ -58,7 +56,7 @@ export function formatCodeDiffReviewComment(
     for (const item of results.slice(0, 30)) {
       const ruleMeta = ruleCatalog[item.rule] || {};
       const anchor = item.reference || item.file || '-';
-      const title = String(ruleMeta.title || item.rule || '-').replaceAll('|', '\\|');
+      const title = [ruleMeta.title || item.rule || '-', item.detail].filter(Boolean).join('：').replaceAll('|', '\\|').replaceAll('\n', ' ');
       const direction = String(ruleMeta.direction || '-').replaceAll('|', '\\|');
       lines.push(`| \`${anchor}\` | \`${item.rule}\` | ${title} | ${direction} |`);
     }

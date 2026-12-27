@@ -243,6 +243,45 @@ export function validateOpsManifest(raw) {
       }
     }
   }
+  if (raw.uiDesignGuard !== undefined) {
+    const ug = raw.uiDesignGuard;
+    if (!ug || typeof ug !== 'object' || Array.isArray(ug)) {
+      errors.push({ kind: 'invalid_ops_manifest', file: OPS_MANIFEST_PATH, detail: 'invalid_section:uiDesignGuard' });
+    } else {
+      if (ug.enabled !== undefined && typeof ug.enabled !== 'boolean') {
+        errors.push({ kind: 'invalid_ops_manifest', file: OPS_MANIFEST_PATH, detail: 'uiDesignGuard_enabled_must_be_boolean' });
+      }
+      for (const field of ['includePaths', 'ignorePaths', 'allowedColors', 'legacyWidgets', 'rawSpinners']) {
+        if (
+          ug[field] !== undefined &&
+          (!Array.isArray(ug[field]) || !ug[field].every((v) => typeof v === 'string' && Boolean(v.trim())))
+        ) {
+          errors.push({
+            kind: 'invalid_ops_manifest',
+            file: OPS_MANIFEST_PATH,
+            detail: `uiDesignGuard_${field}_must_be_string_array`,
+          });
+        }
+      }
+      if (
+        ug.allowedSpacing !== undefined &&
+        (!Array.isArray(ug.allowedSpacing) || !ug.allowedSpacing.every((n) => typeof n === 'number' && Number.isFinite(n)))
+      ) {
+        errors.push({
+          kind: 'invalid_ops_manifest',
+          file: OPS_MANIFEST_PATH,
+          detail: 'uiDesignGuard_allowedSpacing_must_be_number_array',
+        });
+      }
+      if (ug.minFontSize !== undefined && (typeof ug.minFontSize !== 'number' || !Number.isFinite(ug.minFontSize) || ug.minFontSize <= 0)) {
+        errors.push({
+          kind: 'invalid_ops_manifest',
+          file: OPS_MANIFEST_PATH,
+          detail: 'uiDesignGuard_minFontSize_must_be_positive_number',
+        });
+      }
+    }
+  }
   return { ok: errors.length === 0, errors, warnings };
 }
 
@@ -965,7 +1004,7 @@ function isUnderDirs(relPath, dirs) {
   });
 }
 
-export async function runOpsCheck({ target = process.cwd(), staged = false, base = null } = {}) {
+export async function runOpsCheck({ target = process.cwd(), staged = false, base = null, withApg = false } = {}) {
   const repoRoot = resolve(target);
   const errors = [];
   const warnings = [];
@@ -1118,11 +1157,35 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
   sortIssues(errors);
   sortIssues(warnings);
 
+  const apgEnabled = Boolean(
+    withApg
+    || (manifest?.antiPromptPatchGate?.enabled === true),
+  );
+  let antiPromptPatchGate = null;
+  if (apgEnabled && base && existsSync(join(repoRoot, '.git'))) {
+    const { runAntiPromptPatchGate } = await import('../../scripts/quality/anti-prompt-patch-gate.mjs');
+    antiPromptPatchGate = runAntiPromptPatchGate({
+      repo: repoRoot,
+      base,
+      head: 'HEAD',
+      branch: process.env.PR_BRANCH || process.env.GITHUB_HEAD_REF || '',
+    });
+    for (const v of antiPromptPatchGate.violations) {
+      errors.push({
+        kind: `anti_prompt_${v.rule.toLowerCase().replace(/-/g, '_')}`,
+        file: v.files?.[0] || OPS_MANIFEST_PATH,
+        detail: v.message,
+      });
+    }
+    sortIssues(errors);
+  }
+
   return {
     ok: errors.length === 0,
     mode: staged ? 'staged' : base ? `diff:${base}` : 'repository',
     manifestPresent,
     manifestValid,
+    ...(antiPromptPatchGate ? { antiPromptPatchGate } : {}),
     summary: {
       errors: errors.length,
       warnings: warnings.length,
@@ -1139,10 +1202,11 @@ export async function runOpsCheck({ target = process.cwd(), staged = false, base
 }
 
 function parseCliArgs(args) {
-  const options = { target: process.cwd(), staged: false, base: null, json: false, stash: false, stashDir: null, help: false };
+  const options = { target: process.cwd(), staged: false, base: null, withApg: false, json: false, stash: false, stashDir: null, help: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--staged') options.staged = true;
+    else if (arg === '--with-apg') options.withApg = true;
     else if (arg === '--json') options.json = true;
     else if (arg === '--stash') options.stash = true;
     else if (arg === '--stash-dir' && args[i + 1]) options.stashDir = args[++i];
