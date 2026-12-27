@@ -344,6 +344,7 @@ export async function runDecisions({
   maxUsd,
   maxInputBytes,
   timeoutMs,
+  remember = null,
   readOnly = false
 }) {
   const deadline = Date.now() + timeoutMs;
@@ -480,12 +481,21 @@ export async function runDecisions({
         resolve(null);
       }, deadline - Date.now());
     });
+    // `remember` is a review ledger: a request that is byte for byte one whose answers all passed is answered from it.
+    const fresh = [];
     const ask = async (body) => {
+      const key = remember && hash({ request: body, evaluation });
+      const known = remember?.get(key);
+      if (typeof known === 'string') {
+        spent.reused = (spent.reused ?? 0) + 1;
+        return readAnswers(known, body.questions).answers;
+      }
       const raw = await Promise.race([transport(body, { signal: abort.signal }), expired]);
       if (raw === null || Date.now() >= deadline) throw Error('deadline_exceeded');
       spent.requests++;
       try {
         const { answers, tokens, cached } = readAnswers(raw, body.questions);
+        if (remember) fresh.push([key, raw]);
         if (cached !== null) spent.cachedTokens = (spent.cachedTokens ?? 0) + cached;
         spent.inputTokens = tokens === null || spent.inputTokens === null ? null : spent.inputTokens + tokens;
         return answers;
@@ -508,7 +518,10 @@ export async function runDecisions({
       }
       if (reason) for (const index of citation.indexes) uncited.set(index, reason);
     }
-    result = receipt(decode(answers, plan, items, uncited));
+    const decoded = decode(answers, plan, items, uncited);
+    if (decoded.every((item) => item.status === 'checked' && item.findings.every((finding) => finding.choice === 'compliant')))
+      for (const [key, raw] of fresh) remember.put(key, raw);
+    result = receipt(decoded);
   } catch (error) {
     result = unavailable(failureReason(error));
   } finally {
@@ -522,6 +535,7 @@ export async function runDecisions({
 export const sumUsage = (list) => ({
   requests: list.reduce((sum, usage) => sum + usage.requests, 0),
   inputTokens: list.some((usage) => usage.inputTokens === null) ? null : list.reduce((sum, usage) => sum + usage.inputTokens, 0),
+  ...(list.some((usage) => usage.reused) ? { reused: list.reduce((sum, usage) => sum + (usage.reused ?? 0), 0) } : {}),
   // Present only when the provider reported cached input.
   ...(list.some((usage) => Object.hasOwn(usage, 'cachedTokens')) ? { cachedTokens: list.reduce((sum, usage) => sum + (usage.cachedTokens ?? 0), 0) } : {})
 });

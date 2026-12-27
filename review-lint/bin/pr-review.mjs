@@ -10,7 +10,7 @@ try {
     import('../lib/git.mjs'), import('../lib/prompt.mjs'), import('../lib/pr-context.mjs'),
     import('../lib/pr-context-request.mjs'), import('../lib/pr-review-budget.mjs'), import('../lib/review-layers.mjs'),
     import('../lib/rules.mjs'), import('../lib/safety.mjs'), import('../lib/util.mjs'), import('../lib/parser.mjs'),
-    import('../lib/related-tests.mjs'), import('../lib/review-reuse.mjs'), import('../lib/ci-cost-review.mjs'),
+    import('../lib/related-tests.mjs'), import('../lib/review-reuse.mjs'), import('../lib/review-ledger.mjs'), import('../lib/ci-cost-review.mjs'),
   ]);
   const [{ reviewErrorRecord, reviewLogRecord }] = modules;
   if (typeof reviewErrorRecord !== 'function' || typeof reviewLogRecord !== 'function') throw new TypeError('Missing review formatter');
@@ -31,7 +31,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
     { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
     { MAX_DIFF_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
     { generatedPath, matches, redactSensitive, secretPath, sensitiveText }, { LintError }, { sourceExtension },
-    { relatedTestChanges }, { changeLinks, judgmentKeys, unaskedChanges },
+    { relatedTestChanges }, { changeLinks, contentMarks, judgmentKeys, unaskedChanges },
   ] = reviewModules;
   if (![base, head].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
     throw new LintError('invalid_revision', 'Expected immutable base and head commits');
@@ -117,17 +117,19 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   // reported as a doubt. A violation, a doubt leaning to one, and every doubt of a run without a verdict are asked again.
   const ledger = diagnose ? null : gemini?.ledger;
   const reused = { checked: [], uncertainty: [] };
-  let asked = questions, askedEvidence = evidence, askedExpanded = expandedEvidence, unasked = null, keys = null;
+  let asked = questions, askedEvidence = evidence, askedExpanded = expandedEvidence, unasked = null, keys = null, marks = null;
   if (ledger) {
     const headText = file => { try { return git(repo, ['show', `${head}:${file}`]); } catch { return ''; } };
     const links = changeLinks(evidence.map(({ file }) => ({ file, text: headText(file) })));
     keys = judgmentKeys({ evidence, questions, locations, links, threshold: policy.confidenceThreshold,
       trusted: prefix.input.flatMap(message => message.content.map(part => part.text)), context: { ...context, docsMissing },
       scope: { project: gemini.scope.project, rubric: gemini.scope.rubric, prNumber, evaluation: liveDecisionTransport(gemini.transport) ? 'provider' : 'fixture' } });
+    marks = contentMarks({ evidence, questions, locations, links, threshold: policy.confidenceThreshold,
+      trusted: prefix.input.flatMap(message => message.content.map(part => part.text)) });
     asked = questions.filter(({ name }) => {
       const known = ledger.get(keys.get(name));
       const list = { compliant: reused.checked, unknown: reused.uncertainty, insufficient_context: reused.uncertainty }[known?.status];
-      list?.push({ ...known, ...locations.get(name) });
+      if (list) { const { mark, ...answer } = known; list.push({ ...answer, ...locations.get(name) }); }
       return !list;
     });
     const open = new Set(asked.map(({ name }) => locations.get(name).file));
@@ -148,16 +150,17 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   if (gemini) {
     const result = await reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped, diagnose, docs, docsMissing, reused });
     if (ledger) {
+      const seen = new Set(ledger.values().map(value => value?.mark));
+      const unexplained = asked.filter(({ name }) => seen.has(marks.get(name))).length;
       const settled = new Map([...result.checked.filter(entry => entry.status === 'compliant'),
         ...(result.exitCode === 2 ? [] : result.uncertainty).filter(entry => entry.rule && entry.leaning !== 'violation')]
         .map(entry => [entry.file + '\0' + entry.rule, entry]));
       for (const { name } of asked) {
         const { file, rule } = locations.get(name), entry = settled.get(file + '\0' + rule);
-        if (entry) ledger.put(keys.get(name), { status: entry.status, reference: entry.reference, reusedFrom: head,
+        if (entry) ledger.put(keys.get(name), { status: entry.status, reference: entry.reference, reusedFrom: head, mark: marks.get(name),
           ...(entry.status === 'compliant' ? {} : { reason: entry.reason, leaning: entry.leaning }) });
       }
-      // Losing the ledger only costs a full review next time.
-      await ledger.save().catch(() => {});
+      return { ...result, unexplained };
     }
     return result;
   }
@@ -206,6 +209,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
 export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || process.cwd(), diagnose = false, gemini, transport } = {}) {
   const [, , , { loadPrFixture }, , { loadPrLive }, , , , , , , , , { LintError }] = reviewModules;
   const { combineReviews, reviewCiCost } = reviewModules.at(-1);
+  const { closeReviewLedger } = reviewModules.at(-2);
   const provider = env.DECISIONS_REVIEW_PROVIDER ?? (gemini || (env.GEMINI_API_KEY && !env.OPENAI_API_KEY && !transport) ? 'gemini' : 'openai');
   if (provider === 'gemini') gemini ??= (await loadPrFixture(env, repo)) ?? (await loadPrLive(env, repo));
   if (provider === 'gemini' && !gemini)
@@ -214,8 +218,8 @@ export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || pro
     throw new LintError('unconfigured_provider', 'Review provider is unavailable');
   const rawContext = env.PR_CONTEXT_FILE ? readFileSync(env.PR_CONTEXT_FILE, 'utf8') : (env.PR_CONTEXT_PATHS || '[]');
   // Changes to CI are judged for cost and branch flow before anything else, by gemini-decision-2 whatever reviews the source.
-  const ci = diagnose ? null : await reviewCiCost({ repo, base: env.BASE_SHA, head: env.HEAD_SHA,
-    gemini: gemini ?? (transport ? null : await loadPrLive(env, repo)) });
+  const judge = gemini ?? (diagnose || transport ? null : await loadPrLive(env, repo));
+  const ci = diagnose ? null : await reviewCiCost({ repo, base: env.BASE_SHA, head: env.HEAD_SHA, gemini: judge });
   const source = async () => reviewPullRequest({ withholdCredentials: true,
     repo,
     base: env.BASE_SHA,
@@ -226,14 +230,20 @@ export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || pro
     gemini: provider === 'gemini' ? gemini : undefined,
     transport
   });
-  const review = combineReviews(await source().catch(error => {
+  const reportFile = env.DECISIONS_LEDGER_REPORT || null;
+  const review = combineReviews(await source().catch(async error => {
     // A source review that cannot finish must not hide a CI setting that was already refused.
-    if (ci?.exitCode !== 1) throw error;
+    if (ci?.exitCode !== 1) {
+      await closeReviewLedger(judge?.ledger, { reused: ci?.reused ?? 0, reportFile });
+      throw error;
+    }
     return { status: 'incomplete', reason: error.code ?? 'review_error', exitCode: 2, evaluation: ci.evaluation,
       provider: provider === 'gemini' ? 'gemini-decisions' : 'openai-decisions', prNumber: Number(env.PR_NUMBER) || null, base: env.BASE_SHA, head: env.HEAD_SHA };
   }), ci);
+  const ledger = diagnose ? null : await closeReviewLedger(judge?.ledger, { reused: review.reused ?? 0, unexplained: review.unexplained, reportFile });
   return {
     ...review,
+    ...(ledger ? { ledger } : {}),
     providerSelection: env.DECISIONS_REVIEW_PROVIDER ? 'explicit' : 'default',
     reason: review.reason ?? (review.evaluation === 'fixture' ? 'fixture_observation' : review.status)
   };
@@ -252,7 +262,7 @@ if (invokedAsCli && reviewModules) {
       console.log(JSON.stringify(result));
       // One short line: the full result of a large pull request does not survive in the job log.
       console.error(JSON.stringify({ event: 'decisions_review_usage', prNumber: result.prNumber, head: result.head, status: result.status, files: result.files,
-        requests: result.usage?.requests ?? 0, inputTokens: result.usage?.inputTokens ?? null, cachedTokens: result.usage?.cachedTokens ?? null, verdicts: result.checked?.length ?? 0, reused: result.reused ?? 0 }));
+        requests: result.usage?.requests ?? 0, inputTokens: result.usage?.inputTokens ?? null, cachedTokens: result.usage?.cachedTokens ?? null, verdicts: result.checked?.length ?? 0, reused: result.reused ?? 0, ledger: result.ledger ?? null }));
       process.exitCode = result.publishable === false ? 2 : result.exitCode;
     } else {
       console.log(JSON.stringify(reviewLogRecord(result)));
