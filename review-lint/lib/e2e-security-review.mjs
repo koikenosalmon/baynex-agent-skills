@@ -44,7 +44,6 @@ function buildBundleItem(bundle, { version, threshold, ruleIds }) {
       caseId: bundle.caseId,
       title: bundle.title,
       description: bundle.description,
-      changedFiles: bundle.changedFiles,
       requests: bundle.requests,
       fileChain: bundle.fileChain,
       executionPath: bundle.executionPath,

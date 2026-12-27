@@ -10,6 +10,7 @@ try {
     import('../lib/git.mjs'), import('../lib/prompt.mjs'), import('../lib/pr-context.mjs'),
     import('../lib/pr-context-request.mjs'), import('../lib/pr-review-budget.mjs'), import('../lib/review-layers.mjs'),
     import('../lib/rules.mjs'), import('../lib/safety.mjs'), import('../lib/util.mjs'), import('../lib/parser.mjs'),
+    import('../lib/related-tests.mjs'), import('../lib/ci-cost-review.mjs'),
   ]);
   const [{ reviewErrorRecord, reviewLogRecord }] = modules;
   if (typeof reviewErrorRecord !== 'function' || typeof reviewLogRecord !== 'function') throw new TypeError('Missing review formatter');
@@ -23,13 +24,14 @@ try {
 
 const regular = mode => ['000000', '100644', '100755'].includes(mode);
 
-export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null }) {
+export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null, withholdCredentials = false }) {
   const [
     { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy },
     { createTransport, validateResponse }, , { reviewGeminiPlan }, , { git }, { stablePrefix },
     { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
     { MAX_DIFF_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
-    { generatedPath, matches, secretPath, sensitiveText }, { LintError }, { sourceExtension },
+    { generatedPath, matches, redactSensitive, secretPath, sensitiveText }, { LintError }, { sourceExtension },
+    { relatedTestChanges },
   ] = reviewModules;
   if (![base, head].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
     throw new LintError('invalid_revision', 'Expected immutable base and head commits');
@@ -46,7 +48,12 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   const expandedEvidence = [];
   const questions = [];
   const locations = new Map();
-  const skipped = { excluded: 0, nonRegular: 0, noRules: 0 };
+  const skipped = { excluded: 0, nonRegular: 0, noRules: 0, noText: 0 };
+  const patchOf = (file, context) => git(repo, ['--literal-pathspecs', 'diff', ...flags, '--no-color', `--unified=${context}`, range, '--', file]);
+  const changedFiles = raw.filter((_, index) => index % 2 === 1);
+  // The CI entry point withholds credential-shaped literals and reviews the rest; a direct caller fails closed.
+  const screened = patch => withholdCredentials ? redactSensitive(patch) : patch;
+  const relatedTests = relatedTestChanges({ changedFiles, patchOf: file => redactSensitive(patchOf(file, 0)) });
   let diffBytes = 0;
   for (let i = 0; i < raw.length - 1; i += 2) {
     const file = raw[i + 1];
@@ -60,7 +67,12 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
       skipped.nonRegular++;
       continue;
     }
-    const patch = git(repo, ['--literal-pathspecs', 'diff', ...flags, '--no-color', '--unified=3', range, '--', file]);
+    const patch = screened(patchOf(file, 3));
+    // A mode change or an empty file has nothing to read; it must not stop the review of the others.
+    if (!/^@@ /m.test(patch) && !/^Binary files /m.test(patch)) {
+      skipped.noText++;
+      continue;
+    }
     if (sensitiveText(patch) || sensitiveText(file) || patch.includes('\uFFFD') || !/^@@ /m.test(patch)) {
       throw new LintError('unreviewable_patch', 'A changed source patch cannot be sent safely or has no text hunks');
     }
@@ -73,11 +85,11 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
       continue;
     }
     const layers = reviewLayers(file, policy);
-    const item = { id, file, layers, patch, contextLines: 3 };
+    const item = { id, file, layers, patch, contextLines: 3, relatedTests: relatedTests(file) };
     evidence.push(item);
     // Add only real lines from the same immutable diff. A protected line
     // outside the mandatory hunk must never leak through optional context.
-    const expanded = git(repo, ['--literal-pathspecs', 'diff', ...flags, '--no-color', '--unified=12', range, '--', file]);
+    const expanded = patchOf(file, 12);
     const wider = expanded !== patch && Buffer.byteLength(expanded) <= Buffer.byteLength(patch) + 4096 &&
       !sensitiveText(expanded) && !expanded.includes('\uFFFD') ? { ...item, patch: expanded, contextLines: 12 } : item;
     expandedEvidence.push({ ...wider, hunkVersions: smallHunkVersions(wider.patch) });
@@ -98,7 +110,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   if (questions.length > maxTotalQuestions) throw new LintError('question_limit', 'Patch exceeds the Decisions question limit');
   const prefix = stablePrefix(policy, docs, 'baynex-pr-review');
   // Every question uses the same diff-reading rules; keep them in trusted input once per request.
-  prefix.input[0].content.push({ type: 'input_text', text: 'Consider the actual layer responsibilities. Judge the resulting code: minus lines are removed, plus lines take effect. For each file compare each hunkVersions.base with hunkVersions.head when supplied. The head is the code under review. Follow referencedContracts for visible imports; evaluate observable effects on callers and persisted data. Judge visible direct effects even when unrelated callers are absent. A rule about an absent extension or interface does not require inventing one. Other lines and supplied contracts are supporting evidence. Use insufficient_context when the relevant contract is missing.' });
+  prefix.input[0].content.push({ type: 'input_text', text: 'Consider the actual layer responsibilities. Judge the resulting code: minus lines are removed, plus lines take effect. For each file compare each hunkVersions.base with hunkVersions.head when supplied. The head is the code under review. Follow referencedContracts for visible imports; evaluate observable effects on callers and persisted data. Judge visible direct effects even when unrelated callers are absent. A rule about an absent extension or interface does not require inventing one. Other lines and supplied contracts are supporting evidence. relatedTests holds the added lines of changed tests that belong to the file. <redacted-credential-literal> replaces a credential-shaped literal before sending: treat it as a hard-coded credential in product code, and as a synthetic value in tests, fixtures and detection patterns. Use insufficient_context when the relevant contract is missing.' });
   const ruleTitles = Object.fromEntries(policy.rules.map(id => [id, RULES[id].title]));
   prefix.input[0].content.push({ type: 'input_text', text: 'Rule titles by identifier: ' + JSON.stringify(ruleTitles) });
   const makeBody = (evidence, questions, context) => ({ model: policy.model, input: [...prefix.input, { role: 'user', content: [
@@ -152,6 +164,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
 // trusted host composition with exact-input grants and durable storage.
 export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || process.cwd(), diagnose = false, gemini, transport } = {}) {
   const [, , , { loadPrFixture }, , { loadPrLive }, , , , , , , , , { LintError }] = reviewModules;
+  const { combineReviews, reviewCiCost } = reviewModules.at(-1);
   const provider = env.DECISIONS_REVIEW_PROVIDER ?? (gemini || (env.GEMINI_API_KEY && !env.OPENAI_API_KEY && !transport) ? 'gemini' : 'openai');
   if (provider === 'gemini') gemini ??= (await loadPrFixture(env, repo)) ?? (await loadPrLive(env, repo));
   if (provider === 'gemini' && !gemini)
@@ -159,7 +172,10 @@ export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || pro
   if (!['openai', 'gemini'].includes(provider))
     throw new LintError('unconfigured_provider', 'Review provider is unavailable');
   const rawContext = env.PR_CONTEXT_FILE ? readFileSync(env.PR_CONTEXT_FILE, 'utf8') : (env.PR_CONTEXT_PATHS || '[]');
-  const review = await reviewPullRequest({
+  // Changes to CI are judged for cost and branch flow before anything else, by gemini-decision-2 whatever reviews the source.
+  const ci = diagnose ? null : await reviewCiCost({ repo, base: env.BASE_SHA, head: env.HEAD_SHA,
+    gemini: gemini ?? (transport ? null : await loadPrLive(env, repo)) });
+  const source = async () => reviewPullRequest({ withholdCredentials: true,
     repo,
     base: env.BASE_SHA,
     head: env.HEAD_SHA,
@@ -169,6 +185,12 @@ export async function reviewFromEnvironment(env, { repo = env.REVIEW_REPO || pro
     gemini: provider === 'gemini' ? gemini : undefined,
     transport
   });
+  const review = combineReviews(await source().catch(error => {
+    // A source review that cannot finish must not hide a CI setting that was already refused.
+    if (ci?.exitCode !== 1) throw error;
+    return { status: 'incomplete', reason: error.code ?? 'review_error', exitCode: 2, evaluation: ci.evaluation,
+      provider: provider === 'gemini' ? 'gemini-decisions' : 'openai-decisions', prNumber: Number(env.PR_NUMBER) || null, base: env.BASE_SHA, head: env.HEAD_SHA };
+  }), ci);
   return {
     ...review,
     providerSelection: env.DECISIONS_REVIEW_PROVIDER ? 'explicit' : 'default',

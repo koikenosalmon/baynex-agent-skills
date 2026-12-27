@@ -51,5 +51,5 @@
 2. **本番保護と不可逆操作の分離**: 本番データ削除、共有ブランチへの force push、未合意の外部送信、人の承認代行を行わない。デプロイや DB マイグレーションは各プロジェクトの正規手順に従う。
 3. **管理資料の MCP 専用境界（Baynex 連携プロジェクト）**: 仕様書・DB/API カタログ・保証/テストカタログ・HTML UI 定義・ワイヤーフレームの AI 書込は認可済み Baynex MCP writer のみで行い、ブラウザ・REST・直接 DB・ローカルファイルで代用しない。1 監査元=1 書込、失敗時ゼロ書込、更新後は正規 MCP readback を必須とする。
 4. **最小検証の誠実な報告**: 変更範囲の focused test と最小品質ゲート（`quality-gate`）を実測し、未実行の検査を合格扱いしない。
-5. **デザイン提示前の判断AIレビュー必須**: PR 前・モックアップ提案・画面スクショ共有を含め、デザイン案や画面をオーナーへ提示する前は必ず判断AIデザインレビュー（MCP `review_design` または `node .baynex/harness/scripts/design-review.mjs`）を実行し、`blockingIssues` と強い AI感を解消して合格（`readyForOwner: true`）してから提示する（好みの差の `nonBlockingSuggestions` は任意対応）。
+5. **デザイン提示前の判断AIレビュー必須**: PR 前・モックアップ提案・画面スクショ共有を含め、デザイン案や画面をオーナーへ提示する前は必ず判断AIデザインレビュー（MCP `review_design` または `node .baynex/harness/scripts/design-review.mjs`）を実行し、`blockingIssues` と強い AI感を解消して合格（`readyForOwner: true`）してから提示する（好みの差の `nonBlockingSuggestions` は任意対応）。今のアプリの画面（`--role reference`）と依頼の原文（`--request-text`）を必ず付ける。
 6. **UI 変更の完了報告は動作確認動画つき**: 完成した画面の操作を `node .baynex/harness/scripts/demo-video.mjs share` で録画・添付してから完了を報告する。Baynex サーバーが PR の変更ファイルを見て、動画のない UI 変更の完了報告を `demo_video_required` で止める。画面の変更がない作業は対象外で、判定できない場合だけ `demo-video.mjs report` で `changedFiles` か `demoVideoExemption` を付けて理由を示す。

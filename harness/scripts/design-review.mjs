@@ -17,8 +17,22 @@ export const MAX_CONTEXT_CHARS = 4_000;
 export const MAX_NOTES_CHARS = 4_000;
 export const MAX_RULES = 20;
 export const MAX_RULE_CHARS = 300;
+export const MAX_REQUEST_TEXT_CHARS = 4_000;
+export const MAX_OWNER_FEEDBACK = 4;
+export const MAX_OWNER_FEEDBACK_CHARS = 1_000;
+export const REFERENCE_EXCEPTION_REASONS = Object.freeze(['first_screen_of_new_product']);
 export const VALID_STAGES = Object.freeze(['mockup', 'screenshot', 'ui_diff', 'wireframe']);
-export const VALID_IMAGE_ROLES = Object.freeze(['mockup', 'screenshot', 'before', 'after', 'reference']);
+export const VALID_DESIGN_TIERS = Object.freeze(['flagship', 'standard']);
+export const VALID_IMAGE_ROLES = Object.freeze([
+  'mockup',
+  'screenshot',
+  'loading',
+  'empty',
+  'error',
+  'before',
+  'after',
+  'reference',
+]);
 export const DESIGN_REVIEW_MCP_SERVER_INFO = Object.freeze({
   name: 'baynex-design-review',
   version: '1.0.0',
@@ -53,7 +67,7 @@ const REVIEW_ID_SCHEMA = Object.freeze({
 export const DESIGN_REVIEW_STDIO_MCP_TOOLS = Object.freeze([
   {
     name: 'review_design',
-    description: 'Run an independent pure Gemini Decisions API (gemini-decision-2, zero generative model calls) multimodal design review outside CI for any project before showing mockups, wireframes, screenshots, or UI code to the owner. Accepts local image file paths via imagePaths (or imageFiles with metadata), Base64-encodes them locally before calling Baynex MCP, and returns NO rule IDs, probabilities, target image attribution, cache/cost metrics, and remediation guidance for the calling agent to inspect, fix, and re-review.',
+    description: 'Run an independent pure Gemini Decisions API (gemini-decision-2, zero generative model calls) multimodal design review outside CI for any project before showing mockups, wireframes, screenshots, or UI code to the owner. Accepts local image file paths via imagePaths (or imageFiles with metadata), Base64-encodes them locally before calling Baynex MCP, and returns NO rule IDs, probabilities, target image attribution, cache/cost metrics, and remediation guidance for the calling agent to inspect, fix, and re-review. Required evidence, fail-closed: an image of the current app with role="reference" or "before" (referenceException only for the first screen of a product with no app), the original request (workItemId, or requestText in the owner\'s own words), and projectId or workItemId so recent owner feedback is judged.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -63,9 +77,28 @@ export const DESIGN_REVIEW_STDIO_MCP_TOOLS = Object.freeze([
         workItemId: SAFE_ID_SCHEMA,
         screenName: { type: 'string', minLength: 1, maxLength: 160 },
         stage: { type: 'string', enum: [...VALID_STAGES] },
+        designTier: { type: 'string', enum: [...VALID_DESIGN_TIERS] },
+        hasAsyncState: { type: 'boolean' },
+        staticScreenReason: { type: 'string', minLength: 1, maxLength: 500 },
         targetAudience: { type: 'string', minLength: 1, maxLength: 1000 },
         screenPurpose: { type: 'string', minLength: 1, maxLength: 1500 },
         designContext: { type: 'string', minLength: 1, maxLength: MAX_CONTEXT_CHARS },
+        requestText: { type: 'string', minLength: 1, maxLength: MAX_REQUEST_TEXT_CHARS },
+        ownerFeedback: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_OWNER_FEEDBACK,
+          items: { type: 'string', minLength: 1, maxLength: MAX_OWNER_FEEDBACK_CHARS },
+        },
+        referenceException: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['reason', 'detail'],
+          properties: {
+            reason: { type: 'string', enum: [...REFERENCE_EXCEPTION_REASONS] },
+            detail: { type: 'string', minLength: 20, maxLength: 500 },
+          },
+        },
         projectRules: {
           type: 'array',
           maxItems: MAX_RULES,
@@ -381,17 +414,47 @@ export async function buildDesignReviewArguments(options) {
   if (options.projectName) args.projectName = options.projectName;
   if (options.workItemId) args.workItemId = options.workItemId;
   if (options.screenName) args.screenName = options.screenName;
+  if (options.screenKey) args.screenKey = options.screenKey;
+  if (options.routePath) args.routePath = options.routePath;
+  if (options.freshEyesReviewer || options.freshEyesFindings || options.structuralChange) {
+    args.freshEyes = {
+      reviewer: options.freshEyesReviewer || '',
+      findings: options.freshEyesFindings || '',
+      structuralChange: options.structuralChange || '',
+    };
+  }
   if (options.stage) {
     if (!VALID_STAGES.includes(options.stage)) {
       throw new Error(`Invalid --stage: ${options.stage} (expected ${VALID_STAGES.join('|')})`);
     }
     args.stage = options.stage;
   }
+  if (options.designTier) {
+    if (!VALID_DESIGN_TIERS.includes(options.designTier)) {
+      throw new Error(`Invalid --design-tier: ${options.designTier} (expected ${VALID_DESIGN_TIERS.join('|')})`);
+    }
+    args.designTier = options.designTier;
+  }
+  if (options.hasAsyncState !== undefined) {
+    args.hasAsyncState = options.hasAsyncState;
+  }
+  if (options.staticScreenReason) {
+    args.staticScreenReason = options.staticScreenReason;
+  }
   if (options.targetAudience) args.targetAudience = options.targetAudience;
   if (options.screenPurpose) args.screenPurpose = options.screenPurpose;
   if (options.designContext) args.designContext = options.designContext;
   if (options.designContextFile) {
     args.designContext = (await readFile(resolve(options.designContextFile), 'utf8')).trim();
+  }
+  if (options.requestText) args.requestText = options.requestText;
+  if (options.requestTextFile) args.requestText = (await readFile(resolve(options.requestTextFile), 'utf8')).trim();
+  if (args.requestText?.length > MAX_REQUEST_TEXT_CHARS) {
+    throw new Error(`Request text exceeds ${MAX_REQUEST_TEXT_CHARS} characters`);
+  }
+  if (Array.isArray(options.ownerFeedback) && options.ownerFeedback.length > 0) args.ownerFeedback = options.ownerFeedback;
+  if (options.noReferenceReason) {
+    args.referenceException = { reason: REFERENCE_EXCEPTION_REASONS[0], detail: options.noReferenceReason };
   }
   if (Array.isArray(options.projectRules) && options.projectRules.length > 0) {
     args.projectRules = options.projectRules;
@@ -426,6 +489,10 @@ export async function buildDesignReviewArguments(options) {
   return args;
 }
 
+/** Cloudflare Access service-token headers; without them the endpoint's origin answers with a login redirect. */
+export const accessHeaders = ({ accessClientId, accessClientSecret }) => (accessClientId && accessClientSecret
+  ? { 'CF-Access-Client-Id': accessClientId, 'CF-Access-Client-Secret': accessClientSecret } : {});
+
 export async function callMcpTool({
   endpoint,
   token,
@@ -435,8 +502,9 @@ export async function callMcpTool({
   args = {},
   fetchImpl = globalThis.fetch,
   timeoutMs = 70_000,
+  allowedTools = ALLOWED_STDIO_TOOLS,
 }) {
-  if (!ALLOWED_STDIO_TOOLS.has(name)) {
+  if (!allowedTools.has(name)) {
     throw new Error(`Unsupported MCP tool: ${name}`);
   }
   if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
@@ -450,10 +518,7 @@ export async function callMcpTool({
     'content-type': 'application/json',
     accept: 'application/json',
   };
-  if (accessClientId && accessClientSecret) {
-    headers['CF-Access-Client-Id'] = accessClientId;
-    headers['CF-Access-Client-Secret'] = accessClientSecret;
-  }
+  Object.assign(headers, accessHeaders({ accessClientId, accessClientSecret }));
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -692,6 +757,25 @@ export function formatDesignReviewSummary(review) {
     `- readyForOwner: ${review.readyForOwner ? 'true' : 'false'}`,
     `- AI感リスク (aiSlopRisk): ${review.aiSlopRisk?.level || 'unknown'} (score=${review.aiSlopRisk?.score ?? '?'}/100)`,
   ];
+  if (review.overallEvaluation) {
+    const oe = review.overallEvaluation;
+    lines.push(`- 総合点 (overallEvaluation): ${oe.score}/100 (Grade ${oe.grade}, 必須ルール=${oe.gateScore ?? '-'}, 造形=${oe.craftScore ?? '-'}${oe.cappedByBlockingIssue ? ', 不合格のため上限59' : ''})`);
+    if (oe.weakestRule) {
+      lines.push(`- 最も弱いルール: [${oe.weakestRule.ruleId}] ${oe.weakestRule.ruleName} (違反確率 ${Math.round(oe.weakestRule.violationProbability * 100)}%)`);
+    }
+  }
+  if (review.attemptHistory?.attemptNumber) {
+    const ah = review.attemptHistory;
+    lines.push(`- 提出回数: ${ah.attemptNumber}回目 (この画面の途中不合格 ${ah.failedCount}件${ah.workItemAttemptCount ? ` / 依頼全体 ${ah.workItemAttemptCount}回` : ''})`);
+    for (const item of ah.previousAttempts || []) {
+      lines.push(`  - ${item.checkedAt} ${item.verdict} ${item.score ?? '-'}点 ${item.failedRuleIds?.join(', ') || ''}`.trimEnd());
+    }
+  }
+  for (const item of review.attention || []) lines.push(`- 注意 [${item.code}]: ${item.message}`);
+  if (review.craftEvaluation) {
+    const ce = review.craftEvaluation;
+    lines.push(`- プロクラフト評価 (craftEvaluation): ${ce.score}/100 (Grade ${ce.grade}, tier=${ce.designTier}, 基準=${ce.minRequiredScore}, meetsBar=${ce.meetsBar ? 'true' : 'false'})`);
+  }
   if (typeof review.cacheHit === 'boolean' || review.usage) {
     const usageParts = [];
     if (typeof review.cacheHit === 'boolean') usageParts.push(`cacheHit=${review.cacheHit}`);
@@ -714,6 +798,10 @@ export function formatDesignReviewSummary(review) {
     lines.push('', '## 呼び出し側エージェント向け調査・修正指針', review.remediationGuidance);
   }
 
+  if (review.heldRules?.length) {
+    lines.push('', `## 保留 (${review.heldRules.length}件・合否の境目なので合格ではない)`);
+    review.heldRules.forEach((rule) => lines.push(`- [${rule.ruleId}] ${rule.ruleName} @ ${rule.location}: ${rule.reason} / 直し方: ${rule.fix}`));
+  }
   lines.push('', `## Blocking Issues (${review.blockingIssues?.length || 0}件・提示前に修正必須)`);
   if (!review.blockingIssues?.length) {
     lines.push('- なし');
@@ -748,6 +836,7 @@ export function parseDesignReviewCliArgs(argv) {
     images: [],
     mediaIds: [],
     projectRules: [],
+    ownerFeedback: [],
     json: false,
     failOnIssues: true,
     includeWorkItemMedia: false,
@@ -771,17 +860,37 @@ export function parseDesignReviewCliArgs(argv) {
     else if (token === '--project-name') opts.projectName = next();
     else if (token === '--work-item-id') opts.workItemId = next();
     else if (token === '--screen' || token === '--screen-name') opts.screenName = next();
+    else if (token === '--screen-key') opts.screenKey = next();
+    else if (token === '--route-path') opts.routePath = next();
+    else if (token === '--fresh-eyes-reviewer') opts.freshEyesReviewer = next();
+    else if (token === '--fresh-eyes-findings') opts.freshEyesFindings = next();
+    else if (token === '--structural-change') opts.structuralChange = next();
     else if (token === '--stage') opts.stage = next();
+    else if (token === '--design-tier') opts.designTier = next();
+    else if (token === '--has-async-state') opts.hasAsyncState = true;
+    else if (token === '--no-async-state') opts.hasAsyncState = false;
+    else if (token === '--static-screen-reason') opts.staticScreenReason = next();
     else if (token === '--audience' || token === '--target-audience') opts.targetAudience = next();
     else if (token === '--purpose' || token === '--screen-purpose') opts.screenPurpose = next();
     else if (token === '--design-context') opts.designContext = next();
     else if (token === '--design-context-file') opts.designContextFile = next();
     else if (token === '--rule' || token === '--project-rule') opts.projectRules.push(next());
+    else if (token === '--request-text') opts.requestText = next();
+    else if (token === '--request-text-file') opts.requestTextFile = next();
+    else if (token === '--owner-feedback') opts.ownerFeedback.push(next());
+    else if (token === '--no-reference-reason') opts.noReferenceReason = next();
     else if (token === '--notes') opts.notes = next();
     else if (token === '--image') opts.images.push({ path: next() });
     else if (token === '--viewport') {
       const vp = next();
       if (opts.images.length > 0) opts.images[opts.images.length - 1].viewport = vp;
+    }
+    else if (token === '--role') {
+      const role = next();
+      if (!VALID_IMAGE_ROLES.includes(role)) {
+        throw new Error(`Invalid --role: ${role} (expected ${VALID_IMAGE_ROLES.join('|')})`);
+      }
+      if (opts.images.length > 0) opts.images[opts.images.length - 1].role = role;
     }
     else if (token === '--media-id') opts.mediaIds.push(next());
     else if (token === '--code-file' || token === '--code') opts.codeFile = next();
@@ -800,13 +909,18 @@ const USAGE = [
   '',
   'Options:',
   '  --serve-mcp                 Run as a standalone stdio MCP server (review_design, list_design_reviews)',
-  '  --image <path>              Local PNG/JPEG/WebP file (repeatable, max 4)',
+  '  --image <path>              Local PNG/JPEG/WebP file (repeatable, max 4; one must be the current app: --role reference)',
   '  --viewport <WxH>            Viewport metadata for the preceding --image (e.g. 390x844)',
   '  --media-id <rma-...>        Existing Baynex review media attachment ID (repeatable)',
   '  --code-file <path>          UI code file (HTML/CSS/React/Flutter/etc.)',
   '  --diff-file <path>          UI diff file',
   '  --stage <stage>             mockup (default) | screenshot | ui_diff | wireframe',
-  '  --project-id <id>           Baynex projectId (optional for generic projects)',
+  '  --design-tier <tier>        flagship (default) | standard',
+  '  --role <role>               Role metadata for preceding --image (mockup|screenshot|loading|empty|error|before|after|reference)',
+  '  --has-async-state           Require loading-state evidence (role=loading or code/diff) for screenshot/ui_diff',
+  '  --no-async-state            Explicitly mark screen as purely static',
+  '  --static-screen-reason <t>  Reason why the screen has no async loading state',
+  '  --project-id <id>           Baynex projectId (this or --work-item-id is needed to load owner feedback)',
   '  --project-name <name>       Human-readable project name',
   '  --work-item-id <id>         Baynex workItemId to link audit record / media',
   '  --include-work-item-media   Include attached media from --work-item-id',
@@ -816,6 +930,15 @@ const USAGE = [
   '  --design-context <text>     Project design policy and constraints',
   '  --design-context-file <p>   Read design context from file',
   '  --rule <text>               Project-specific rule or prohibition (repeatable)',
+  '  --request-text <text>       Original request in the owner\'s own words (required without a work item request)',
+  '  --request-text-file <path>  Read the original request from file',
+  '  --owner-feedback <text>     Owner feedback Baynex cannot see yet, verbatim (repeatable, max 4)',
+  '  --screen-key <key>          Stable key of the screen (same key = same screen, whatever its name)',
+  '  --route-path <path>         Route of the screen, e.g. /coaches/:coachId',
+  '  --fresh-eyes-reviewer <n>   From the 5th submission: who else looked at the screen',
+  '  --fresh-eyes-findings <t>   From the 5th submission: what that person found',
+  '  --structural-change <text>  From the 5th submission: what was rebuilt, not just adjusted',
+  '  --no-reference-reason <t>   Only for the first screen of a product that has no app: why nothing can be compared',
   '  --notes <text>              Additional notes for the reviewer',
   '  --endpoint <url>            Override BAYNEX_MCP_ENDPOINT',
   '  --json                      Output raw structured JSON',

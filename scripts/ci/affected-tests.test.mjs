@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
   formatStepSummary,
-  isFullFallbackPath,
+  isSharedPath,
   isNodeTestFile,
   parseGitDiffNameStatusZ,
   planAffectedCi,
@@ -59,23 +59,23 @@ test('parseGitDiffNameStatusZ parses NUL-delimited statuses including deletes an
   );
 });
 
-test('isNodeTestFile and isFullFallbackPath classify files accurately', () => {
+test('isNodeTestFile and isSharedPath classify files accurately', () => {
   assert.equal(isNodeTestFile('scripts/ci/affected-tests.test.mjs'), true);
   assert.equal(isNodeTestFile('test/baynex-mcp-stdio.test.mjs'), true);
   assert.equal(isNodeTestFile('app-distribution/scripts/baynex-test-helpers.mjs'), false);
   assert.equal(isNodeTestFile('scripts/ci/affected-tests.mjs'), false);
 
-  assert.equal(isFullFallbackPath('package.json'), true);
-  assert.equal(isFullFallbackPath('package-lock.json'), true);
-  assert.equal(isFullFallbackPath('.github/workflows/ci.yml'), true);
-  assert.equal(isFullFallbackPath('.github/actionlint.yaml'), true);
-  assert.equal(isFullFallbackPath('.github/workflows/other-ci.yml'), true);
-  assert.equal(isFullFallbackPath('scripts/ci/affected-tests.mjs'), true);
+  assert.equal(isSharedPath('package.json'), true);
+  assert.equal(isSharedPath('package-lock.json'), true);
+  assert.equal(isSharedPath('.github/workflows/ci.yml'), true);
+  assert.equal(isSharedPath('.github/actionlint.yaml'), true);
+  assert.equal(isSharedPath('.github/workflows/other-ci.yml'), true);
+  assert.equal(isSharedPath('scripts/ci/affected-tests.mjs'), true);
 
-  assert.equal(isFullFallbackPath('scripts/ci/affected-tests.test.mjs'), false);
-  assert.equal(isFullFallbackPath('.github/workflows/app-distribution.yml'), false);
-  assert.equal(isFullFallbackPath('.github/workflows/decisions-pr-review.yml'), false);
-  assert.equal(isFullFallbackPath('scripts/baynex-mcp-stdio.mjs'), false);
+  assert.equal(isSharedPath('scripts/ci/affected-tests.test.mjs'), false);
+  assert.equal(isSharedPath('.github/workflows/app-distribution.yml'), false);
+  assert.equal(isSharedPath('.github/workflows/decisions-pr-review.yml'), false);
+  assert.equal(isSharedPath('scripts/baynex-mcp-stdio.mjs'), false);
 });
 
 test('selective mode narrows checks and tests via static import and reference reverse lookup', async () => {
@@ -174,108 +174,35 @@ test('selective mode narrows checks and tests via static import and reference re
   assert.deepEqual(selfTestPlan.testFiles, ['scripts/ci/affected-tests.test.mjs']);
 });
 
-test('safe fallbacks trigger full execution for shared configs, deletions, unmapped files, push, and dispatch full', async () => {
-  for (const file of [
-    'package.json',
-    'package-lock.json',
-    '.github/workflows/ci.yml',
-    '.github/actionlint.yaml',
-    'scripts/ci/affected-tests.mjs',
+test('changes that cannot be mapped run a bounded baseline, never the complete suite', async () => {
+  const plan = (entries, extra = {}) => planAffectedCi({ repoRoot: REPO_ROOT, event: 'pull_request',
+    changedEntries: entries.map(([status, path]) => ({ status, path })), ...extra });
+  const BASELINE = 'test/common-harness.test.mjs';
+  for (const [entries, reason] of [
+    [[['M', 'package.json']], 'shared_config_or_ci_change'],
+    [[['M', '.github/workflows/ci.yml']], 'shared_config_or_ci_change'],
+    [[['M', '.github/actionlint.yaml']], 'shared_config_or_ci_change'],
+    [[['M', 'scripts/ci/affected-tests.mjs']], 'shared_config_or_ci_change'],
+    [[['D', 'scripts/no-longer-here.mjs']], 'deleted_files'],
+    [[['A', 'docs/untracked-guide.md']], 'unmapped_changed_files'],
+    [[['M', 'scripts/baynex-mcp-stdio.mjs'], ['A', 'docs/untracked-guide.md']], 'unmapped_changed_files'],
   ]) {
-    const plan = await planAffectedCi({
-      repoRoot: REPO_ROOT,
-      event: 'pull_request',
-      changedEntries: [{ status: 'M', path: file }],
-    });
-    assert.equal(plan.mode, 'full', `${file} must trigger full`);
-    assert.equal(plan.reason, 'shared_config_or_ci_change', file);
-    assert.deepEqual(plan.fallbackTriggerFiles, [file]);
+    const bounded = await plan(entries);
+    assert.deepEqual([bounded.mode, bounded.reason], ['selective', reason], entries[0][1]);
+    assert.ok(bounded.testFiles.includes(BASELINE) && bounded.testFiles.length < bounded.totalTestCount, entries[0][1]);
+    assert.ok(bounded.runValidateDistribution && bounded.checkFiles.length > 10, 'cheap checks still cover everything');
+    assert.deepEqual(bounded.fallbackTriggerFiles, [entries.at(-1)[1]]);
   }
-
-  const deletedPlan = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'pull_request',
-    changedEntries: [{ status: 'D', path: 'scripts/baynex-mcp-stdio.mjs' }],
-  });
-  assert.equal(deletedPlan.mode, 'full');
-  assert.equal(deletedPlan.reason, 'deleted_files');
-  assert.deepEqual(deletedPlan.deletedFiles, ['scripts/baynex-mcp-stdio.mjs']);
-
-  const unmappedPlan = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'pull_request',
-    changedEntries: [{ status: 'M', path: 'README.md' }],
-  });
-  assert.equal(unmappedPlan.mode, 'full');
-  assert.equal(unmappedPlan.reason, 'unmapped_changed_files');
-  assert.deepEqual(unmappedPlan.unmappedFiles, ['README.md']);
-
-  const mixedWithUnmapped = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'pull_request',
-    changedEntries: [
-      { status: 'M', path: 'scripts/baynex-mcp-stdio.mjs' },
-      { status: 'A', path: 'docs/untracked-guide.md' },
-    ],
-  });
-  assert.equal(mixedWithUnmapped.mode, 'full');
-  assert.equal(mixedWithUnmapped.reason, 'unmapped_changed_files');
-  assert.deepEqual(mixedWithUnmapped.unmappedFiles, ['docs/untracked-guide.md']);
-
-  const pushPlan = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'push',
-    changedEntries: [{ status: 'M', path: 'scripts/baynex-mcp-stdio.mjs' }],
-  });
-  assert.equal(pushPlan.mode, 'full');
-  assert.equal(pushPlan.reason, 'push_event');
-
-  const dispatchFull = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'workflow_dispatch',
-    full: true,
-    changedEntries: [{ status: 'M', path: 'scripts/baynex-mcp-stdio.mjs' }],
-  });
-  assert.equal(dispatchFull.mode, 'full');
-  assert.equal(dispatchFull.reason, 'workflow_dispatch_full');
-
-  const dispatchSelective = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'workflow_dispatch',
-    full: false,
-    changedEntries: [{ status: 'M', path: 'scripts/baynex-mcp-stdio.mjs' }],
-  });
-  assert.equal(dispatchSelective.mode, 'selective');
-  assert.deepEqual(dispatchSelective.testFiles, ['test/baynex-mcp-stdio.test.mjs']);
-
-  const emptyPlan = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'pull_request',
-    changedEntries: [],
-  });
-  assert.equal(emptyPlan.mode, 'full');
-  assert.equal(emptyPlan.reason, 'empty_diff');
-
-  const missingBase = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'pull_request',
-    base: '',
-    baseRef: '',
-  });
-  assert.equal(missingBase.mode, 'full');
-  assert.equal(missingBase.reason, 'missing_base_ref');
-
-  const badBase = await planAffectedCi({
-    repoRoot: REPO_ROOT,
-    event: 'pull_request',
-    base: '0000000000000000000000000000000000000000',
-    baseRef: 'does-not-exist-branch',
-  });
-  assert.equal(badBase.mode, 'full');
-  assert.equal(badBase.reason, 'unresolvable_base_ref');
+  const mixed = await plan([['M', 'scripts/baynex-mcp-stdio.mjs'], ['A', 'docs/untracked-guide.md']]);
+  assert.ok(mixed.testFiles.includes('test/baynex-mcp-stdio.test.mjs'), 'what is mapped still runs');
+  assert.deepEqual((await plan([])).testFiles, []);
+  // A change that cannot be read is refused instead of guessed at.
+  await assert.rejects(planAffectedCi({ repoRoot: REPO_ROOT, event: 'pull_request' }), /missing_base_ref/);
+  await assert.rejects(planAffectedCi({ repoRoot: REPO_ROOT, event: 'pull_request', base: '0'.repeat(40), baseRef: 'does-not-exist-branch' }), /unresolvable_base_ref/);
+  assert.equal((await plan([['M', 'package.json']], { event: 'workflow_dispatch', full: true })).mode, 'full', 'only an explicit request runs everything');
 });
 
-test('CLI end-to-end on real git repo: selective execution skips unrelated test, deletion falls back to full', async (t) => {
+test('CLI end-to-end on real git repo: selective execution skips unrelated test, deletion stays bounded', async (t) => {
   const baseDir = await mkdtemp(join(tmpdir(), 'ci-diff-e2e-'));
   t.after(() => rm(baseDir, { recursive: true, force: true }));
   const repo = join(baseDir, 'repo');
@@ -379,7 +306,7 @@ test('CLI end-to-end on real git repo: selective execution skips unrelated test,
   assert.match(testOut, /alpha/);
   assert.doesNotMatch(testOut, /beta fails if executed/);
 
-  // Now delete src/beta.mjs on a commit -> must fall back to full mode!
+  // A deletion has no dependents left to look up: it stays bounded and says so.
   git('rm', '-q', 'src/beta.mjs');
   git('commit', '-qm', 'delete beta');
 
@@ -389,7 +316,7 @@ test('CLI end-to-end on real git repo: selective execution skips unrelated test,
     base: baseSha,
     head: 'HEAD',
   });
-  assert.equal(deletedPlan.mode, 'full');
+  assert.equal(deletedPlan.mode, 'selective');
   assert.equal(deletedPlan.reason, 'deleted_files');
   assert.deepEqual(deletedPlan.deletedFiles, ['src/beta.mjs']);
   const fullSummary = formatStepSummary(deletedPlan);

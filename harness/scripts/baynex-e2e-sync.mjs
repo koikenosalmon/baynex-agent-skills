@@ -22,6 +22,11 @@ import {
   sha256Hex,
 } from './feature-sync-client.mjs';
 import { loadAndValidateManifest, normalizeStateKind } from './feature-manifest.mjs';
+import {
+  detectLeadingBlankDuration,
+  normalizeE2eVideoFile,
+  pickBestThumbnailSeekSec,
+} from './e2e-video-normalize.mjs';
 
 function parseMarkerPayload(raw) {
   const trimmed = String(raw || '').trim();
@@ -199,6 +204,7 @@ export function generateVideoThumbnail(inputPath, outputDir, {
   maxWidth = 540,
   maxHeight = 960,
   timeoutMs = 30_000,
+  avoidBlank = true,
   spawnImpl = spawnSync,
   fileExists = existsSync,
   fileSize = (p) => statSync(p).size,
@@ -207,8 +213,26 @@ export function generateVideoThumbnail(inputPath, outputDir, {
   const stem = basename(inputPath).replace(/\.[^.]+$/, '');
   const outThumb = join(outputDir, `${stem}.thumb.png`);
   const scaleFilter = `scale=${maxWidth}:${maxHeight}:force_original_aspect_ratio=decrease`;
-  const normalizedSeek = Number.isFinite(Number(seekSec)) && Number(seekSec) > 0
+  let requestedSeek = Number.isFinite(Number(seekSec)) && Number(seekSec) > 0
     ? Number(Number(seekSec).toFixed(2))
+    : 0;
+  // When using real ffmpeg, avoid blank white / white+gray frames automatically.
+  if (avoidBlank && spawnImpl === spawnSync) {
+    try {
+      const picked = pickBestThumbnailSeekSec(inputPath, {
+        preferredSeekSec: requestedSeek || 1,
+        timeoutMs: Math.min(timeoutMs, 30_000),
+        spawnImpl,
+      });
+      if (picked && Number.isFinite(picked.seekSec)) {
+        requestedSeek = picked.seekSec;
+      }
+    } catch {
+      // Fall back to requestedSeek safely.
+    }
+  }
+  const normalizedSeek = Number.isFinite(requestedSeek) && requestedSeek > 0
+    ? Number(requestedSeek.toFixed(2))
     : 0;
 
   // Try fast keyframe seek first, then accurate post-input seek (needed for
@@ -240,17 +264,30 @@ export function generateVideoThumbnail(inputPath, outputDir, {
   return null;
 }
 
-export function transcodeMobileMp4(inputPath, outputDir) {
+export function transcodeMobileMp4(inputPath, outputDir, { trimLeadingBlank = true } = {}) {
   const stem = basename(inputPath).replace(/\.[^.]+$/, '');
   const outMp4 = join(outputDir, `${stem}.mobile.mp4`);
+
+  let trimStartSec = 0;
+  if (trimLeadingBlank) {
+    try {
+      const detected = detectLeadingBlankDuration(inputPath, { timeoutMs: 30_000 });
+      if (detected.trimApplied && detected.leadingBlankSec > 0) {
+        trimStartSec = detected.leadingBlankSec;
+      }
+    } catch {
+      trimStartSec = 0;
+    }
+  }
 
   const enc = spawnSync('ffmpeg', [
     '-y',
     '-i', inputPath,
+    ...(trimStartSec > 0 ? ['-ss', String(trimStartSec)] : []),
     '-c:v', 'libx264',
     '-pix_fmt', 'yuv420p',
     '-movflags', '+faststart',
-    '-vf', 'scale=720:-2',
+    '-vf', "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
     '-an',
     outMp4,
   ], { encoding: 'utf8', timeout: 120_000 });
@@ -280,6 +317,8 @@ export async function uploadE2eVideo({
   thumbnailPath = null,
   thumbnailSeekSec = null,
   autoThumbnail = true,
+  autoNormalize = true,
+  trimLeadingBlank = true,
   scenarioKey,
   title,
   description = '',
@@ -318,16 +357,32 @@ export async function uploadE2eVideo({
   let activeVideoPath = resolve(repoRoot, videoPath);
   let activeThumbPath = thumbnailPath ? resolve(repoRoot, thumbnailPath) : null;
   let activeDuration = Number(durationSec || 0);
+  let activeWidth = null;
+  let activeHeight = null;
   let tempThumbDir = null;
 
   try {
-    if (transcode && !dryRun) {
-      const outDir = resolve(repoRoot, '.harness-stash/e2e-transcoded');
-      await mkdir(outDir, { recursive: true });
-      const res = transcodeMobileMp4(activeVideoPath, outDir);
-      activeVideoPath = res.videoPath;
-      if (!activeThumbPath && res.thumbnailPath) activeThumbPath = res.thumbnailPath;
-      if (res.durationSec > 0) activeDuration = res.durationSec;
+    if (!dryRun && (transcode || autoNormalize)) {
+      const workDir = transcode
+        ? resolve(repoRoot, '.harness-stash/e2e-transcoded')
+        : await mkdtemp(join(tmpdir(), 'bx-e2e-norm-'));
+      if (!transcode) tempThumbDir = workDir;
+      else await mkdir(workDir, { recursive: true });
+      try {
+        const res = await normalizeE2eVideoFile(activeVideoPath, workDir, {
+          trimLeadingBlank,
+          skipThumbnail: Boolean(activeThumbPath) || !autoThumbnail,
+          thumbnailSeekSec,
+        });
+        activeVideoPath = res.videoPath;
+        if (!activeThumbPath && res.thumbnailPath) activeThumbPath = res.thumbnailPath;
+        if (res.durationSec > 0) activeDuration = res.durationSec;
+        if (res.width > 0) activeWidth = res.width;
+        if (res.height > 0) activeHeight = res.height;
+      } catch (err) {
+        if (transcode) throw err;
+        // Synthetic unit-test fixtures or hosts without ffmpeg fall back cleanly.
+      }
     }
 
     const videoBytes = await readFile(activeVideoPath);
@@ -335,7 +390,7 @@ export async function uploadE2eVideo({
     const mediaType = activeVideoPath.endsWith('.webm') ? 'video/webm' : 'video/mp4';
 
     if (!dryRun && !activeThumbPath && autoThumbnail) {
-      tempThumbDir = await mkdtemp(join(tmpdir(), 'bx-e2e-thumb-'));
+      if (!tempThumbDir) tempThumbDir = await mkdtemp(join(tmpdir(), 'bx-e2e-thumb-'));
       const preferredSeek = thumbnailSeekSec != null && Number.isFinite(Number(thumbnailSeekSec))
         ? Number(thumbnailSeekSec)
         : (activeDuration > 0 ? Math.min(1, activeDuration / 2) : 1);
@@ -363,6 +418,8 @@ export async function uploadE2eVideo({
       byteSize: videoBytes.byteLength,
       sha256: videoSha,
       durationSec: activeDuration,
+      ...(activeWidth ? { width: activeWidth } : {}),
+      ...(activeHeight ? { height: activeHeight } : {}),
       ...(resolvedSha ? { commitSha: resolvedSha } : {}),
       ...(releaseVersion ? { releaseVersion } : {}),
       hasThumbnail: Boolean(thumbBytes),

@@ -1,7 +1,7 @@
 import { layerRubric } from './review-layers.mjs';
 import { matches } from './safety.mjs';
 
-export const RUBRIC_VERSION = '2.4.0';
+export const RUBRIC_VERSION = '2.7.0';
 export const RULES = Object.freeze({
   naming: {
     compliant: 'The name conveys the inputs, result and externally observable effects; transparent caching may preserve read semantics.',
@@ -79,6 +79,27 @@ export const RULES = Object.freeze({
     title: '認証・認可・テナント分離・入力検証・機密保護が保たれている',
     criteria: 'Inspect concrete security boundaries visible in the diff: (1) authentication, authorization, role, or tenant/project ownership checks removed, bypassed, or unconditionally allowed; (2) raw secrets, API keys, passwords, tokens, session cookies, or Authorization headers hardcoded as literals/fallbacks or emitted to logs or API responses; (3) SQL injection from string interpolation or concatenation into SQL statements instead of parameterized bindings; (4) webhook or cryptographic HMAC signature verification skipped, made optional, or unconditionally returning true; (5) XSS from unsanitized HTML injection (innerHTML/dangerouslySetInnerHTML), SSRF from unvalidated user-controlled fetch URLs, or dangerous CORS (wildcard origin paired with credentials or unvalidated reflected origin with credentials). Flag concrete observable defects in the patch; do not invent hypothetical attacks without visible vulnerable code.',
     direction: '認証・認可・テナント境界・署名検証・パラメータ化クエリ・機密マスキングと安全な出力/CORS/通信境界を復元する。'
+  },
+  'kaizen-structural-depth': {
+    compliant: 'Bug fixes and guardrails address the general invariant, state transition, or validation boundary rather than special-casing one literal input to satisfy a test.',
+    violation: 'The change introduces an ad-hoc hard-coded string/ID/value special-case branch (symptomatic band-aid patch) that masks one reported example without fixing the underlying invariant or structural cause.',
+    title: '特定文字列や単一ケースの対症療法ではなく根本の構造・不変条件を直す',
+    criteria: 'Inspect whether a fix handles a defect structurally (validation, state machine, normalized parsing, shared helper, fail-closed boundary) versus hard-coding a literal string/ID/sample-input equality check solely to make one reported case pass. Flag clear symptomatic patches (e.g., if (input === "specific-broken-case") return fallback) that leave the underlying invariant broken for equivalent inputs. Do not flag legitimate enums, protocol constants, explicit allowlists, or documented compatibility mappings.',
+    direction: '個別入力のハードコード分岐ではなく、入力正規化・不変条件・状態遷移・境界バリデーションで同種の不具合をまとめて根絶する。'
+  },
+  correctness: {
+    compliant: 'The changed conditions, calculations and data flow produce the result that the surrounding code, names, constants, comments and callers in the evidence call for.',
+    violation: 'The patch makes a visible input produce a wrong result: an inverted or weakened condition, wrong boundary, wrong operator, operand or unit, a dropped item or lost value, or a missing await.',
+    title: '条件・計算・データの流れが、意図した結果を返す',
+    criteria: 'Read each removed line against the line that replaces it and work out one concrete input for which the results differ. Flag a violation when that difference contradicts intent visible in the evidence: a validation that now accepts input it exists to reject (every changed to some, && to ||, a negation dropped), an off-by-one or swapped boundary, a wrong operator, operand order, unit or default, an early return that skips required work, a result computed and then ignored, an unawaited promise whose outcome is reported, or state updated from a stale value. Name the input and the wrong result to yourself before choosing violation. A deliberate behavior change that is stated by the surrounding code, comment or test is compliant, as are refactors with equal results. Do not speculate about unseen callers, performance or style.',
+    direction: '結果が変わる具体的な入力を1つ挙げ、意図した条件・境界・演算・待機に戻す。'
+  },
+  'test-adequacy': {
+    compliant: 'The supplied tests assert the outcome of the behavior this change adds or alters, including its failure path, or the change adds no observable behavior, or no changed test is supplied.',
+    violation: 'A supplied changed test executes the changed behavior but would still pass if that behavior returned a wrong result, or it leaves an added condition or failure path of the change without any assertion.',
+    title: '追加・変更した動作と失敗経路を、壊れたら落ちるテストで確かめている',
+    criteria: 'Use relatedTests, the changed tests that belong to this file, together with the patch. For a source file, list each condition, calculation and failure path the patch adds or alters, then look for an assertion in relatedTests that would fail if that path returned a wrong value, skipped its effect or reported success. For a test file, judge its own added tests. Flag only what is visible: an added branch or failure path that no supplied assertion distinguishes from the ordinary path; assertions limited to truthiness, type, existence, array length or absence of an exception while the changed result has a specific expected value; an assertion that compares a value with itself or repeats the implementation; a mocked unit whose mock is the only thing asserted. Asserting a thrown error, a status code, a persisted row or a concrete returned value is adequate. Do not demand exhaustive combinations, coverage percentages or a particular framework. When relatedTests is empty choose compliant: a separate deterministic gate decides that case. Renames, moves, comments, types, styling and configuration need no test.',
+    direction: '追加した条件と失敗経路ごとに、結果が間違えば失敗する具体的な期待値の検証を足す。'
   }
 });
 
@@ -91,7 +112,7 @@ ${Object.entries(RULES).map(([id, rule]) => `Rule ${id}: ${rule.criteria} Compli
 Layer-aware review: identify actual responsibilities in the changed code. Use matching configured layers and their documented constraints first. Path hints suggest where to look; neither a directory name nor an abstract pattern proves a breach. For flat or mixed files inspect each observable role, including both sides of a boundary. Do not prescribe DDD or Clean Architecture to a project without evidence that a boundary, invariant or contract applies. Conditional advice is not a violation. For a rule with no relevant concern and enough evidence, choose compliant. When a relevant contract cannot be determined, choose insufficient_context.
 ${layerRubric}
 Evidence standards: consider declared exceptions with their reasons, ownership, visible return paths, actual assertions, and explicit layer mappings. The tool may provide unchanged import declarations, caller snippets, interface declarations and selected architecture files. These are supporting context; do not assume the entire repository was supplied. The context manifest explicitly states what was selected, what failed to fit, and whether import resolution is incomplete. If a criterion requires that missing evidence, choose insufficient_context. A genuine local violation can still be judged from self-contained evidence. The absence of a known implementation detail cannot support an allegation about it.
-Recommendation scope: a useful finding has an observable trigger and an affected contract or behavior. A style preference without a repository rule is not enough. Complexity, class count, language idiom differences and test quantity are not alone findings. An error-handling finding must identify a visible failure path, not merely a potential exception somewhere in the program. A naming finding must connect an actual semantic mismatch to a name. A dependency finding must connect actual imports or construction to a stated boundary. Contract findings need the promised behavior and contrary implementation. Tests should demonstrate behavior, not merely mirror implementation. Partial snippets must not be treated as complete runtime verification.`;
+Recommendation scope: a useful finding has an observable trigger and an affected contract or behavior. A style preference without a repository rule is not enough. Complexity, class count, language idiom differences and test quantity are not alone findings; whether an assertion can detect a wrong result is judged only by test-adequacy. An error-handling finding must identify a visible failure path, not merely a potential exception somewhere in the program. A naming finding must connect an actual semantic mismatch to a name. A dependency finding must connect actual imports or construction to a stated boundary. Contract findings need the promised behavior and contrary implementation. Tests should demonstrate behavior, not merely mirror implementation. Partial snippets must not be treated as complete runtime verification.`;
 
 export const exempt = (file, rule, policy) => policy.exceptions.some(e => matches(file, e.files) && (e.rules.includes(rule) || e.rules.includes('*')));
 export function candidatesFor(unit, policy) {

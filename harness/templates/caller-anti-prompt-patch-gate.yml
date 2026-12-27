@@ -1,0 +1,37 @@
+# Reusable Anti-Prompt-Patch Gate caller workflow for product repositories.
+# Copy to `.github/workflows/anti-prompt-patch-gate.yml` in each repository.
+# Enforces APG-01..04 + Subtract-Only exception in < 0.3s using pure Node and `git diff --numstat`.
+
+name: Anti-Prompt-Patch Gate
+
+on:
+  pull_request:
+    branches: [main, dev, 'release*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anti-prompt-patch-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  anti-prompt-patch-gate:
+    runs-on: ubicloud-standard-2-arm
+    timeout-minutes: 5
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_BRANCH: ${{ github.head_ref }}
+      PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run Anti-Prompt-Patch Gate (APG-01..04)
+        run: node scripts/quality/anti-prompt-patch-gate.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --branch "$PR_BRANCH"

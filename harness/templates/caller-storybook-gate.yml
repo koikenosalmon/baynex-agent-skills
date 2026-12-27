@@ -23,6 +23,7 @@ jobs:
       kit-repository: koikenosalmon/baynex-agent-skills
       kit-ref: main
       flutter-version: "3.41.9"
+      runner: ubicloud-standard-2
     secrets: inherit
 
   publish:
@@ -37,4 +38,5 @@ jobs:
       kit-repository: koikenosalmon/baynex-agent-skills
       kit-ref: main
       flutter-version: "3.41.9"
+      runner: ubicloud-standard-2
     secrets: inherit

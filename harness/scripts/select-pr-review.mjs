@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { acceptsBase, directMergeRefusal, readReleasePolicy } from './release-branches.mjs';
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/-]+$/;
@@ -74,6 +75,7 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
     cutoff = Math.max(Number(rollout) * 1000, cutoff);
   }
 
+  const policy = readReleasePolicy(cwd);
   function* candidates() {
     if (requested) {
       yield api(`pulls/${requested}`);
@@ -103,7 +105,7 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
       !Number.isSafeInteger(pr.number) ||
       pr.number < 1 ||
       (pr.draft && !draftAllowed) ||
-      pr.base?.ref !== baseBranch ||
+      !acceptsBase(pr.base?.ref, baseBranch) ||
       pr.head?.repo?.full_name !== repo ||
       (pr.state !== 'open' && !pr.merged_at) ||
       !SHA_PATTERN.test(pr.base?.sha || '') ||
@@ -111,6 +113,8 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
     ) {
       continue;
     }
+    // A manual start must not approve what the dispatcher refused.
+    if (!pr.merged_at && directMergeRefusal(pr, policy)) continue;
     const statuses = api(`commits/${pr.head.sha}/status?per_page=100`).statuses || [];
     const previous = statuses.find((status) => status.context === context);
     // Only a fresh manual request can retry an incomplete review at the same head.

@@ -1,8 +1,7 @@
 name: Decisions code diff review
 
 on:
-  schedule:
-    - cron: '17 0,12 * * *'
+  # caller-decisions-pr-dispatch.yml starts one run per pull request update.
   workflow_dispatch:
     inputs:
       pr_number:
@@ -20,7 +19,7 @@ permissions:
   statuses: write
 
 concurrency:
-  group: decisions-pr-review-${{ github.event.inputs.pr_number || 'schedule' }}
+  group: decisions-pr-review-${{ github.event.inputs.pr_number || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -30,6 +29,7 @@ jobs:
       kit-repository: koikenosalmon/baynex-agent-skills
       kit-ref: main
       base-branch: main
+      runs-on: ubicloud-standard-2
       pr-number: ${{ inputs.pr_number || '' }}
       diagnose-evidence: ${{ inputs.diagnose_evidence == true }}
       post-pr-comment: true

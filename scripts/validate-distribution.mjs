@@ -205,6 +205,14 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
     'harness/templates/caller-storybook-gate.yml',
     'harness/templates/storybook/flutter/baynex_story_contract.dart',
     '.github/workflows/decisions-pr-review.yml',
+    '.github/workflows/release-promotion.yml',
+    'harness/CI_COST_GUARD_GUIDE.md',
+    'harness/RELEASE_BRANCH_FLOW_GUIDE.md',
+    'harness/scripts/ci-runner-router.mjs',
+    'harness/scripts/promote-release.mjs',
+    'harness/scripts/release-branches.mjs',
+    'harness/templates/caller-release-promotion.yml',
+    'review-lint/bin/ci-cost-guard.mjs',
     'harness-export-manifest.json',
   ];
   for (const rel of requiredHarnessFiles) {
@@ -227,8 +235,8 @@ export async function validateCommonHarnessLayout(repoRoot = root) {
   );
   const reviewRulesText = await readFile(join(baseDir, 'review-lint/lib/rules.mjs'), 'utf8');
   assert(
-    /export const RUBRIC_VERSION = '2\.4\.0';/.test(reviewRulesText),
-    'review-lint/lib/rules.mjs: expected RUBRIC_VERSION 2.4.0',
+    /export const RUBRIC_VERSION = '2\.7\.0';/.test(reviewRulesText),
+    'review-lint/lib/rules.mjs: expected RUBRIC_VERSION 2.7.0',
   );
 
   const opsHealthWf = await readFile(join(baseDir, 'harness/templates/ops/ops-health-check.yml'), 'utf8');
