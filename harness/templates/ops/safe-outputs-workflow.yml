@@ -20,7 +20,7 @@ jobs:
   # baynex-safe-outputs-role: analyze
   agent-analyze:
     name: Read-Only AI Analysis
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2
     timeout-minutes: 10
     permissions:
       contents: read
@@ -78,7 +78,7 @@ jobs:
     name: Validate & Apply Safe Outputs
     needs: agent-analyze
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2
     timeout-minutes: 5
     permissions:
       contents: read

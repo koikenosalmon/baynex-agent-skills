@@ -16,7 +16,8 @@ CI の設定を変える PR は、必須チェック `Decisions code diff review
 | 規則 | 止めるもの | 直し方 |
 | --- | --- | --- |
 | `ci-full-run-per-change` | PR・マージのたびのフルテスト、全シャード、`full_sync` | 差分に関係するテストだけにし、フル CI は定期実行へ |
-| `ci-paid-runner-size` | `ubicloud-standard-4` 以上、GitHub の有料ランナー、3つ以上の並列 | `ubicloud-standard-2` 1ジョブか自動ルーティング |
+| `ci-paid-runner-size` | `ubicloud-standard-4` 以上、3つ以上の並列 | `ubicloud-standard-2` 1ジョブか自動ルーティング |
+| `ci-github-hosted-runner` | GitHub 標準ランナー（`ubuntu-*`・`windows-*`・`macos-*`）。手動起動・再利用ワークフローの既定値・公開リポジトリも含み、例外は置けない | 定期は Mac mini、都度は自動ルーティングか `ubicloud-standard-2` |
 | `ci-schedule-runner` | `schedule` のジョブが有料ランナーか自動ルーティングを使う | Mac mini のラベルを直接書く |
 | `ci-full-run-frequency` | 24時間に1回を超えるフル CI | cron を1日1回に |
 | `ci-full-run-runner` | 有料ランナーでのフル CI | Mac mini へ |

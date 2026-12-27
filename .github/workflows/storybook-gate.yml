@@ -50,7 +50,7 @@ on:
         description: Runner label (Playwright needs an Ubuntu image it supports)
         required: false
         type: string
-        default: "ubuntu-24.04"
+        default: "ubicloud-standard-2"
       kit-repository:
         description: Public harness kit repository hosting scripts
         required: false

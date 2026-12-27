@@ -39,10 +39,10 @@ on:
         type: number
         default: 2
       runner:
-        description: Runner label for the sync job (for example ubuntu-24.04 when a tool does not support the latest image)
+        description: Runner label for the sync job (a Mac mini label for scheduled runs; never a GitHub-hosted one)
         required: false
         type: string
-        default: "ubuntu-latest"
+        default: "ubicloud-standard-2"
       setup-command:
         description: Optional shell command run once before spec-index-command and test-command (for example npm ci)
         required: false

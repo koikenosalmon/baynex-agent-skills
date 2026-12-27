@@ -118,15 +118,24 @@ export async function carriedReviews({ api, repo, pr, contexts, defaultBranch = 
 }
 
 /** GitHub REST reader and writer on fetch, for scripts that run without gh. */
-export function githubApi(token, { fetcher = fetch, timeoutMs = 20_000 } = {}) {
+export function githubApi(token, { fetcher = fetch, timeoutMs = 20_000, waitMs = 2_000 } = {}) {
   if (!token) throw new Error('github_token_required');
-  return async (path, { method = 'GET', body } = {}) => {
+  const send = async (path, { method, body }) => {
     const response = await fetcher(`https://api.github.com/${path}`, { method, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28',
         'user-agent': 'Baynex-Release-Flow/1.0', ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) throw Object.assign(new Error(`github_http_${response.status}`), { status: response.status, path });
     return response.status === 204 ? null : response.json();
+  };
+  // A read changes nothing, so a timeout or a 5xx is asked again twice. A write is never repeated: GitHub may have applied it.
+  return async (path, { method = 'GET', body } = {}) => {
+    for (let left = method === 'GET' ? 2 : 0; ; left -= 1) {
+      try { return await send(path, { method, body }); } catch (error) {
+        if (!left || (error.status && error.status < 500)) throw error;
+        await new Promise(done => setTimeout(done, waitMs));
+      }
+    }
   };
 }
 

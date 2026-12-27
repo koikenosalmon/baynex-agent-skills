@@ -150,6 +150,28 @@ async function operate(page, viewport) {
   return false;
 }
 
+/**
+ * A story that reads its data after the first frame asks for its Japanese fonts later than network idle, and would be
+ * captured as empty boxes. The returned wait ends once no font was requested or is still loading for a moment.
+ */
+export function watchFallbackFonts(page, { quietMs = 700, limitMs = 10_000 } = {}) {
+  let loading = 0;
+  let lastAt = Date.now();
+  const count = change => request => {
+    if (!FALLBACK_FONT.test(request.url())) return;
+    loading += change;
+    lastAt = Date.now();
+  };
+  page.on('request', count(1));
+  page.on('requestfinished', count(-1));
+  page.on('requestfailed', count(-1));
+  return async () => {
+    const started = Date.now();
+    lastAt = Math.max(lastAt, started);
+    while (Date.now() - started < limitMs && (loading > 0 || Date.now() - lastAt < quietMs)) await page.waitForTimeout(100);
+  };
+}
+
 async function verifyScreen({ browser, origin, bundle, screen, timeoutMs, captureDir }) {
   const started = Date.now();
   const findings = [];
@@ -166,6 +188,7 @@ async function verifyScreen({ browser, origin, bundle, screen, timeoutMs, captur
       return route.abort();
     });
     const page = await context.newPage();
+    const fontsSettled = watchFallbackFonts(page);
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     page.on('console', message => {
       if (message.type() === 'error' || LOGGED_ERROR.test(message.text())) errors.push(message.text());
@@ -182,6 +205,7 @@ async function verifyScreen({ browser, origin, bundle, screen, timeoutMs, captur
       const root = page.locator(ROOT).first();
       await root.waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {});
       await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
+      await fontsSettled();
       const clip = await storyArea(page, root, viewport, Math.min(timeoutMs, 10_000));
       if (!clip) fail('blank_screen', 'ストーリーの表示領域がありません');
       else {
