@@ -53,6 +53,7 @@ gh pr create --base release1.0.0
 | `release_behind_main` | `main` をリリースブランチへ取り込むPRを作り、マージコミットで取り込む（`gh pr merge --merge`。squash では遅れが残る） |
 | `release_contains_unreviewed_commits` | 直接 push されたコミットを取り除き、PR で入れ直す |
 | `release_delivery_failed` | 失敗した配布を直して再実行する。成功すると昇格も自動で動く |
+| `promotion_pull_request_missing` | 上の `gh pr create` で昇格PRを作り、止まった `Release Promotion` の実行を再実行する |
 | `promotion_checks_failed` | 昇格PRの失敗したチェックを直す修正をリリースブランチへ入れる |
 | `promotion_checks_timeout` | チェックの完了後、`release-promotion.yml` を手動で起動する（`branch` にリリースブランチ） |
 
@@ -64,6 +65,14 @@ gh pr create --base release1.0.0
 
 配布ワークフローを `push: branches: ['release*']` で起動し、`harness/templates/caller-release-promotion.yml` を `.github/workflows/release-promotion.yml` へ置く。`deploy-workflows` に配布・本番反映のファイル名、`required-checks` に必須チェック名を書く。
 
-この形では昇格PRを作らない。そのコミットの配布がすべて成功するまで待ち、`main` より先の全コミットが `required-checks` すべてに通ったPRのマージであることを確かめてから、配布したコミットを `main` へマージする。1件でも欠ければ止まる。
+そのコミットの配布がすべて成功するまで待ち、`main` より先の全コミットが `required-checks` すべてに通ったPRのマージであることを確かめてから、配布したコミットを `main` へマージする。1件でも欠ければ止まる。
+
+`main` に必須チェックがあるリポジトリは、昇格PRを通してだけマージする。Actions の `GITHUB_TOKEN` で作ったPRではチェックが始まらないので、昇格PRは開発者が作る。リリースブランチへ最初のPRを入れた後と、`main` へ反映された後に次の変更を入れたときに1回ずつ実行する。
+
+```sh
+gh pr create --base main --head release1.0.0 --title 'chore(release): 1.0.0 を main へ反映' --body '配布の成功後に自動でマージする。'
+```
+
+配布の成功後、`main` の必須チェックがそろうのを最大12分待ち、自動でマージする。
 
 Baynex の配布は、製品ごとの設定に関係なく `release1.0.0` をリリースブランチとして版 `1.0.0` へ登録する。`release/1.0.0` は、配布設定に接頭辞やパターンがないか、`release/{version}` を含むときに同じ版として扱う。
