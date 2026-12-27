@@ -641,8 +641,8 @@
     },
     {
       "path": "review-lint/bin/pr-review.mjs",
-      "sha256": "ed660f79a6046272d3744c22a3016a08ef8cbe8b506e7159d8f74d05ec0d93f5",
-      "bytes": 20514
+      "sha256": "500940ead61cc32c5101abf10c0a5cb2c0a618ed8ef4f253c232630ae340e685",
+      "bytes": 20669
     },
     {
       "path": "review-lint/bin/review-lint.mjs",
