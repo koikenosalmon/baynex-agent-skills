@@ -13,6 +13,10 @@ on:
         type: string
         default: '["self-hosted","macOS","ARM64","mac-mini-ios"]'
         description: JSON labels for the dedicated self-hosted Mac mini iOS runner
+      dart-defines:
+        type: boolean
+        default: false
+        description: Pass RELEASE_SHA, the app's dartDefines in apps.json and the DART_DEFINES_JSON secret to the build
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -41,6 +45,9 @@ on:
       GIT_DEPENDENCY_TOKEN:
         required: false
         description: Token for private Git dependencies
+      DART_DEFINES_JSON:
+        required: false
+        description: JSON object of secret --dart-define values, used only with dart-defines true
 
 env:
   DISTRIBUTION_CONFIG: ${{ inputs.config-path }}
@@ -205,8 +212,13 @@ jobs:
           GIT_TERMINAL_PROMPT: '0'
           GCM_INTERACTIVE: never
           CI: 'true'
+          PASS_DART_DEFINES: ${{ inputs.dart-defines }}
+          DART_DEFINES_JSON: ${{ inputs.dart-defines && secrets.DART_DEFINES_JSON || '' }}
         run: |
           set -euo pipefail
+          dart_defines_json="$DART_DEFINES_JSON"
+          # Only dart-defines.mjs below may see the secret, not Gradle and its child processes.
+          unset DART_DEFINES_JSON
           # Gradle's file-system watcher raised "Already watching path" in every healthy run before the packaging
           # phase stalled; the runner also died once (16 GB exhausted during lintVital). Bound memory, skip
           # lint-vital (swap is opt-in via BAYNEX_SWAP_GB). Details in android-gradle-setup.sh.
@@ -215,11 +227,16 @@ jobs:
           mkdir -p "$log_dir"
           "$KIT/build-diagnostics.sh" sample "$log_dir" 60 &
           sampler=$!
-          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          defines_file="$RUNNER_TEMP/dart-defines.json"
+          trap 'kill "$sampler" 2>/dev/null || true; rm -f "$defines_file"' EXIT
           build_number=$(node "$GITHUB_WORKSPACE/.baynex-app-distribution-kit/app-distribution/scripts/build-number.mjs" --config "$DISTRIBUTION_CONFIG")
           args=(--flavor "$FLAVOR" -t "$TARGET" --release --build-number="$build_number")
           build_name=$(node "$GITHUB_WORKSPACE/.baynex-app-distribution-kit/app-distribution/scripts/release-version.mjs" --config "$DISTRIBUTION_CONFIG")
           if [[ -n "$build_name" ]]; then args+=(--build-name="$build_name"); fi
+          if [[ "$PASS_DART_DEFINES" == true ]]; then
+            DART_DEFINES_JSON="$dart_defines_json" BUILD_NAME="$build_name" BUILD_NUMBER="$build_number" node "$KIT/dart-defines.mjs" write "$defines_file" --config "$DISTRIBUTION_CONFIG"
+            args+=(--dart-define-from-file="$defines_file")
+          fi
           # The verbose log is tens of thousands of lines; keep only the newest ~50 MB on disk (full output stays in the job log).
           flutter build apk --verbose "${args[@]}" 2>&1 | "$KIT/capped-log.sh" "$log_dir/flutter-build.log" 50
           artifact="build/app/outputs/flutter-apk/app-${FLAVOR}-release.apk"
@@ -234,11 +251,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           GIT_DEPENDENCY_TOKEN: ${{ secrets.GIT_DEPENDENCY_TOKEN }}
           GIT_DEPENDENCY_SSH_KEY: ${{ secrets.GIT_DEPENDENCY_SSH_KEY }}
+          DART_DEFINES_JSON: ${{ inputs.dart-defines && secrets.DART_DEFINES_JSON || '' }}
         run: |
           log_dir="$RUNNER_TEMP/android-build-logs"
           mkdir -p "$log_dir"
           "$KIT/build-diagnostics.sh" collect "$log_dir" || true
-          node "$KIT/scrub-log.mjs" --env STORE_PASSWORD --env KEY_ALIAS --env KEY_PASSWORD --env GIT_DEPENDENCY_TOKEN --env GIT_DEPENDENCY_SSH_KEY "$log_dir" || rm -rf "$log_dir"
+          node "$KIT/scrub-log.mjs" --env STORE_PASSWORD --env KEY_ALIAS --env KEY_PASSWORD --env GIT_DEPENDENCY_TOKEN --env GIT_DEPENDENCY_SSH_KEY --dart-defines-env DART_DEFINES_JSON "$log_dir" || rm -rf "$log_dir"
       - name: Upload Android build logs
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
@@ -274,6 +292,9 @@ jobs:
       - name: Remove private Git dependency credentials
         if: always()
         run: node .baynex-app-distribution-kit/app-distribution/scripts/git-dependencies.mjs cleanup
+      - name: Remove dart-define files
+        if: always() && inputs.dart-defines
+        run: rm -f "$RUNNER_TEMP/dart-defines.json"
       - name: Remove signing files
         if: always()
         working-directory: ${{ env.APP_DIR }}
@@ -428,12 +449,23 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID_FILE: ${{ runner.temp }}/apple-account/app-store-connect-issuer-id
           APP_STORE_CONNECT_KEY_ID_FILE: ${{ runner.temp }}/apple-account/app-store-connect-key-id
           APP_STORE_CONNECT_KEY_P8_FILE: ${{ runner.temp }}/apple-account/app-store-connect.p8
+          PASS_DART_DEFINES: ${{ inputs.dart-defines }}
+          DART_DEFINES_JSON: ${{ inputs.dart-defines && secrets.DART_DEFINES_JSON || '' }}
         run: |
           set -euo pipefail
+          dart_defines_json="$DART_DEFINES_JSON"
+          # Only dart-defines.mjs below may see the secret, not Xcode and its build phases.
+          unset DART_DEFINES_JSON
+          defines_file="$RUNNER_TEMP/dart-defines.json"
+          trap 'rm -f "$defines_file"' EXIT
           build_number=$(node "$GITHUB_WORKSPACE/.baynex-app-distribution-kit/app-distribution/scripts/build-number.mjs" --config "$DISTRIBUTION_CONFIG")
           args=(--release --no-codesign --flavor "$FLAVOR" -t "$TARGET" --build-number="$build_number")
           build_name=$(node "$GITHUB_WORKSPACE/.baynex-app-distribution-kit/app-distribution/scripts/release-version.mjs" --config "$DISTRIBUTION_CONFIG")
           if [[ -n "$build_name" ]]; then args+=(--build-name="$build_name"); fi
+          if [[ "$PASS_DART_DEFINES" == true ]]; then
+            DART_DEFINES_JSON="$dart_defines_json" BUILD_NAME="$build_name" BUILD_NUMBER="$build_number" node "$KIT/dart-defines.mjs" write "$defines_file" --config "$DISTRIBUTION_CONFIG"
+            args+=(--dart-define-from-file="$defines_file")
+          fi
           # Cloud signing only works where Xcode already holds the private key of a
           # certificate it created. A fresh runner holds none, so it tries to mint
           # another distribution certificate and Apple refuses. When the account
@@ -565,6 +597,10 @@ jobs:
       - name: Remove private Git dependency credentials
         if: always()
         run: node .baynex-app-distribution-kit/app-distribution/scripts/git-dependencies.mjs cleanup
+      - name: Remove dart-define files
+        if: always() && inputs.dart-defines
+        # Flutter leaves the defines in generated Xcode settings, and this runner keeps its workspace.
+        run: rm -f "$RUNNER_TEMP/dart-defines.json" "$GITHUB_WORKSPACE/$APP_DIR/ios/Flutter/Generated.xcconfig" "$GITHUB_WORKSPACE/$APP_DIR/ios/Flutter/flutter_export_environment.sh"
       - name: Remove temporary signing material
         if: always()
         run: |
