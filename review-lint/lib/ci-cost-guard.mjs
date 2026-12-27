@@ -196,6 +196,28 @@ export function shellCommands(script) {
     .filter(line => line && !line.startsWith('#') && !/^(?:echo|printf)\s/.test(line));
 }
 
+/**
+ * True for a script that cannot start a test: it loads only Node's own modules and starts no program but git. `--all` then
+ * means every file is read, not that every test runs. Anything this cannot prove counts as able to start one.
+ */
+export function onlyReadsFiles(body) {
+  if (typeof body !== 'string' || /\b(?:require|import|eval|Function|createRequire|getBuiltinModule|binding)\s*\(/.test(body)) return false;
+  const imports = [...body.matchAll(/^\s*import\b([^'"]*)['"]([^'"]+)['"]/gm)];
+  if (imports.length !== (body.match(/^\s*import\b/gm) ?? []).length || /^\s*export\b[^\n]*\bfrom\s*['"]/m.test(body)) return false;
+  if (!imports.every(([, , name]) => /^node:(?:fs|fs\/promises|path|url|util|os|crypto|process|child_process)$/.test(name))) return false;
+  const starters = imports.filter(([, , name]) => name === 'node:child_process').map(([, names]) => /^\s*\{([^{}]*)\}\s*from\s*$/.exec(names)?.[1]);
+  if (starters.some(names => names === undefined || /\bas\b/.test(names))) return false;
+  const code = body.replace(/^\s*import\b[^;\n]*;?$/gm, '');
+  return starters.flatMap(names => names.split(',').map(name => name.trim()).filter(Boolean)).every(name => /^(?:execFile|execFileSync|spawn|spawnSync)$/.test(name)
+    && (code.match(new RegExp(`\\b${name}\\b`, 'g')) ?? []).length === (code.match(new RegExp(`\\b${name}\\(\\s*'git'\\s*,`, 'g')) ?? []).length);
+}
+
+/** The repository scripts among these commands that only read files. */
+export function readOnlyScripts(commands, readFile) {
+  const files = commands.flatMap(shellCommands).map(command => /^node\s+(?:\.\/)?([\w./-]+\.mjs)(?=\s|$)/.exec(command)?.[1]).filter(Boolean);
+  return [...new Set(files)].filter(file => onlyReadsFiles(readFile(file)));
+}
+
 /** Why a command runs every test, or null. */
 export function fullRunReason(command, { scripts = {}, readFile = () => null, depth = 0, seen = new Set() } = {}) {
   let text = command.trim();
@@ -249,6 +271,7 @@ export function fullRunReason(command, { scripts = {}, readFile = () => null, de
     if (!file) return null;
     const args = ` ${tokens.slice(tokens.indexOf(file) + 1).join(' ')}`;
     if (/\s--(?:status|summary|plan|plan-only|dry-run|help|list|check-only)(?=\s|$)/.test(args)) return null;
+    if (head === 'node' && !FULL_SCRIPT.test(file) && readOnlyScripts([text], readFile).includes(file.replace(/^\.\//, ''))) return null;
     if (FULL_SCRIPT.test(file) || FULL_FLAG.test(args) || SHARD_FLAG.test(args)) return text;
     if (/\.(?:sh|bash)$/.test(file) && !file.includes('$')) {
       const key = file.replace(/^\.\//, '');
@@ -584,6 +607,7 @@ const identity = finding => [finding.file, finding.rule, finding.detail].join('\
  * Findings a change must answer for: everything in a CI file it touches, and anything new elsewhere, such as a
  * package.json script that quietly became the full suite.
  */
+const MAX_ORDINARY_TIMEOUT = 60;
 /** What a workflow makes GitHub Actions run. Storing files is left out: it starts no runner and no test. */
 function costSettings(text) {
   if (typeof text !== 'string') return null;
@@ -592,6 +616,8 @@ function costSettings(text) {
     if (document.errors.length) return null;
     const workflow = document.toJS({ maxAliasCount: 100 });
     for (const job of Object.values(workflow.jobs)) {
+      // An ordinary limit decides when a stuck job is stopped, not what runs. A missing or a very long one stays a difference.
+      if (typeof job['timeout-minutes'] === 'number' && job['timeout-minutes'] <= MAX_ORDINARY_TIMEOUT) job['timeout-minutes'] = 'ordinary';
       if (Array.isArray(job.steps)) job.steps = job.steps.filter(step => !/^actions\/upload-artifact@/.test(step?.uses ?? ''));
     }
     return JSON.stringify(workflow);
