@@ -16,8 +16,8 @@
     },
     {
       "path": ".github/workflows/storybook-gate.yml",
-      "sha256": "c1c7edbae39880f295bbedbb9e49bdc0ee47cc0e05852160b1f7c222cc7ec7fd",
-      "bytes": 6936
+      "sha256": "481d85f134f3216df9eb875788ab8daab7261f283e5f3cc560610a4356a01dc2",
+      "bytes": 6937
     },
     {
       "path": "harness/CLOUD_COST_STANDARD.md",
