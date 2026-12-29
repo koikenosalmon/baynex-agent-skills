@@ -41,7 +41,10 @@ export function secretForms(json) {
   for (const [key, value] of Object.entries(secretDefines(json))) {
     if (!value) continue;
     if (value.length >= MIN_MASKED_VALUE) forms.push(value);
-    forms.push(Buffer.from(`${key}=${value}`, 'utf8').toString('base64'));
+    const encoded = Buffer.from(`${key}=${value}`, 'utf8').toString('base64');
+    // Xcode prints its build settings shell-escaped (`\=\=`), so the padded form alone would not match there.
+    const body = encoded.replace(/=+$/, '');
+    forms.push(...new Set([encoded, body, body.replaceAll('+', '\\+')]));
   }
   return forms;
 }
