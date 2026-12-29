@@ -69,9 +69,9 @@ export async function validateKitLayout(kitRoot = new URL('../app-distribution/'
   assert((build.match(/scripts\/build-number\.mjs/g) || []).length === 2 && !/--build-number="\$RUN_NUMBER"/.test(build), 'app-distribution.yml: both jobs must take the build number from build-number.mjs');
   assert((build.match(/scripts\/resolve-config\.mjs/g) || []).length === 3 && /scripts\/apple-credentials\.mjs load /.test(build), 'app-distribution.yml: detect and both jobs must resolve the config through Baynex, and the iOS job must load keys through apple-credentials.mjs');
   assert(!/GITHUB_WORKSPACE\/\$DISTRIBUTION_CONFIG/.test(build), 'app-distribution.yml: DISTRIBUTION_CONFIG points at the resolved effective config and must not be prefixed with the workspace');
-  assert(!/matrix\.app\b/.test(build) && /index: \$\{\{ fromJSON\(needs\.detect\.outputs\.matrix\) \}\}/.test(build), 'app-distribution.yml: the matrix must carry only app indices');
+  assert(!/matrix\.app\b/.test(build) && /index: \$\{\{ fromJSON\(needs\.detect\.outputs\.matrix\) \}\}/.test(build) && /max-parallel: 2\n      matrix:\n        index: \$\{\{ fromJSON\(needs\.detect\.outputs\.android_matrix\) \}\}/.test(build), 'app-distribution.yml: the matrix must carry only app indices, and the paid Android job at most two at a time');
   const detectOutputs = build.match(/^  detect:[\s\S]*?\n    outputs:\n([\s\S]*?)\n    steps:/m)?.[1] || '';
-  assert([...detectOutputs.matchAll(/^ {6}([a-z_]+):/gm)].map((m) => m[1]).sort().join() === 'android_signing,app_present,matrix,wif_ready', 'app-distribution.yml: detect outputs must be flags and indices only, never config values');
+  assert([...detectOutputs.matchAll(/^ {6}([a-z_]+):/gm)].map((m) => m[1]).sort().join() === 'android_matrix,android_signing,app_present,matrix,wif_ready', 'app-distribution.yml: detect outputs must be flags and indices only, never config values');
   assert(!/needs\.detect\.outputs\.(?:app_dir|product_id|wif_provider|wif_service_account|flutter_version)/.test(build), 'app-distribution.yml: config values must not be read from job outputs');
   assert(!/git config --global|persist-credentials: true/.test(build), 'app-distribution.yml: credentials must not be persisted in global git config');
   const check = await readFile(new URL('app-distribution-check.yml', workflowRoot), 'utf8');
