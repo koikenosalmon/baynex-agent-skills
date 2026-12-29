@@ -159,6 +159,8 @@ Android / iOS の両ジョブが `--build-number` に `run_number + buildNumberO
 
 `push`（`qa`、`release/**` など）と `schedule` の実行は iOS だけをビルド・配布します。Android は手動実行のときだけビルド・配布します（`scripts/platforms.mjs`）。
 
+Android の対象は `apps.json` で `androidPackage` を設定したアプリだけです。1件もなければ Android のジョブは動きません。有料ランナーを使うため、同時に動くのは2件までです。
+
 | きっかけ | ビルドする OS |
 |---|---|
 | `push` / `schedule` | Baynex の distribution-config の `platforms.automatic`（既定 `["ios"]`） |
