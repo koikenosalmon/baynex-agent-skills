@@ -73,6 +73,7 @@ jobs:
       # are re-read from apps.json inside each job: GitHub drops any output containing a masked secret.
       app_present: ${{ steps.config.outputs.app_present }}
       matrix: ${{ steps.config.outputs.matrix }}
+      android_matrix: ${{ steps.config.outputs.android_matrix }}
       wif_ready: ${{ steps.config.outputs.wif_ready }}
       android_signing: ${{ steps.config.outputs.android_signing }}
       build_ios: ${{ steps.platforms.outputs.build_ios }}
@@ -105,6 +106,8 @@ jobs:
           node --input-type=module -e 'import { readFileSync } from "node:fs"; import { validateApps } from "./.baynex-app-distribution-kit/app-distribution/scripts/app-store-connect.mjs"; validateApps(JSON.parse(readFileSync(process.env.DISTRIBUTION_CONFIG, "utf8")));'
           app_dir=$(jq -r '.appDir // "native"' "$DISTRIBUTION_CONFIG")
           jq -c '[range(0; (.apps | length))]' "$DISTRIBUTION_CONFIG" | sed 's/^/matrix=/' >> "$GITHUB_OUTPUT"
+          # An app without an Android package has nothing to build there. The numbers stay positions in .apps.
+          jq -c '[.apps | to_entries[] | select((.value.androidPackage | type) == "string" and (.value.androidPackage | test("\\S"))) | .key]' "$DISTRIBUTION_CONFIG" | sed 's/^/android_matrix=/' >> "$GITHUB_OUTPUT"
           wif_provider=${WIF_PROVIDER:-$(jq -r '.gcp.workloadIdentityProvider // empty' "$DISTRIBUTION_CONFIG")}
           wif_service_account=${WIF_SERVICE_ACCOUNT:-$(jq -r '.gcp.uploaderServiceAccount // empty' "$DISTRIBUTION_CONFIG")}
           if [[ -f "$app_dir/pubspec.yaml" ]]; then
@@ -141,13 +144,15 @@ jobs:
 
   android:
     needs: detect
-    if: needs.detect.outputs.app_present == 'true' && needs.detect.outputs.build_android == 'true'
+    if: needs.detect.outputs.app_present == 'true' && needs.detect.outputs.android_matrix != '[]' && needs.detect.outputs.build_android == 'true'
     runs-on: ubicloud-standard-2
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      # A paid runner: at most two copies at a time, however many apps are listed.
+      max-parallel: 2
       matrix:
-        index: ${{ fromJSON(needs.detect.outputs.matrix) }}
+        index: ${{ fromJSON(needs.detect.outputs.android_matrix) }}
     name: Android / app ${{ matrix.index }}
     steps:
       - uses: actions/checkout@v4
