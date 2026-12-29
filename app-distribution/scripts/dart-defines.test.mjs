@@ -36,7 +36,7 @@ test('the CLI masks every logged form, writes a private file and prints key name
     env: { ...process.env, APP_ID: 'one', GITHUB_SHA: 'abc1234', BUILD_NUMBER: '7', DART_DEFINES_JSON: JSON.stringify({ SOME_TOKEN: token }) }, encoding: 'utf8',
   });
   const lines = output.trim().split('\n');
-  assert.deepEqual(lines, [`::add-mask::${token}`, `::add-mask::${encoded}`, 'dart-define: APP_BUILD_NUMBER, APP_ENV, FLAG, RELEASE_SHA, SOME_TOKEN']);
+  assert.deepEqual(lines, [`::add-mask::${token}`, ...new Set([encoded, encoded.replace(/=+$/, '')].map((form) => `::add-mask::${form}`)), 'dart-define: APP_BUILD_NUMBER, APP_ENV, FLAG, RELEASE_SHA, SOME_TOKEN']);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).SOME_TOKEN, token);
 });
@@ -51,8 +51,19 @@ test('a malformed secret stops the build without showing its content', (t) => {
 });
 
 test('short values are masked only in their encoded form', () => {
-  assert.deepEqual(secretForms(JSON.stringify({ MODE: 'on' })), [Buffer.from('MODE=on').toString('base64')]);
+  assert.deepEqual(secretForms(JSON.stringify({ MODE: 'on' })), ['TU9ERT1vbg==', 'TU9ERT1vbg']);
   assert.deepEqual(secretForms(''), []);
+});
+
+test('shell-escaped Xcode build settings lose the encoded secret for every padding length', () => {
+  for (const value of ['fake-token-1', 'fake-token-12', 'fake-token-123', '>>>>>>>>>>>>']) {
+    const encoded = Buffer.from(`SOME_TOKEN=${value}`).toString('base64');
+    for (const shown of [encoded, encoded.replace(/[+=]/g, '\\$&')]) {
+      const forms = secretForms(JSON.stringify({ SOME_TOKEN: value }));
+      const masked = forms.reduce((line, form) => line.split(form).join('***'), `export DART_DEFINES\\=QUJD,${shown},REVG`);
+      assert.match(masked, /^export DART_DEFINES\\=QUJD,\*\*\*[\\=]*,REVG$/);
+    }
+  }
 });
 
 test('saved build logs lose the raw and encoded secret', (t) => {
