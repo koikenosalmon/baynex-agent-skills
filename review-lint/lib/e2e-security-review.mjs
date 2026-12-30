@@ -251,6 +251,13 @@ export async function reviewE2ESecurityBundles({
         }
       }
 
+      // Code that ran but did not reach the judge was not reviewed, whatever the judge answered about the rest.
+      if (bundle?.omittedFunctions?.length) {
+        const entry = { caseId: item.id, rule: null, reason: `trace_truncated: ${bundle.omittedFunctions.join(', ')}` };
+        uncertainty.push(entry);
+        uncertainRules.push(entry);
+      }
+
       const caseStatus = violations.length > 0 ? 'findings' : uncertainRules.length > 0 ? 'incomplete' : 'passed';
       caseSummaries.push({
         caseId: item.id,

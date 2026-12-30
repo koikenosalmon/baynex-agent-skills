@@ -25,6 +25,15 @@ export const SECURITY_LAYER_ORDER = Object.freeze([
   'external',
 ]);
 
+/**
+ * Size limit of one bundle as it is sent. The largest Baynex case needs 73KB, and a change to any shared file makes it grow; cutting
+ * a function hides it from the security review. Half of DEFAULT_GEMINI_MAX_INPUT_BYTES, so a full bundle still fits one request
+ * together with the rubric and the reference anchors.
+ */
+export const MAX_BUNDLE_BYTES = 128_000;
+/** Room kept in a bundle for its title, requests, file chain and metrics. */
+const BUNDLE_HEADER_BYTES = 3_000;
+
 const EXCLUDED_PATH_PATTERNS = [
   /(^|\/)(node_modules|vendor|\.git|dist|build|\.next|coverage|\.turbo)(\/|$)/i,
   /(^|\/)(test|tests|__tests__|fixtures|mocks|__mocks__|stories)(\/|$)/i,
@@ -447,7 +456,7 @@ export async function buildE2ESecurityTraceBundle({
   repoRoot,
   coverageResult,
   changedFiles = [],
-  maxBundleBytes = 64_000,
+  maxBundleBytes = MAX_BUNDLE_BYTES,
   maxFunctionBytes = 12_000,
 }) {
   const startedAt = Date.now();
@@ -532,6 +541,7 @@ export async function buildE2ESecurityTraceBundle({
 
   // Enforce compact byte budgets to avoid token bloat while preserving critical security layers
   const functions = [];
+  const omittedFunctions = [];
   let runningBytes = 0;
   let truncated = false;
   for (const entry of extractedEntries) {
@@ -544,17 +554,16 @@ export async function buildE2ESecurityTraceBundle({
         code = `${head}\n/* ... truncated middle of oversized function (${lines.length} lines total) ... */\n${tail}`;
         truncated = true;
       }
-      const nextCost = bytes(code) + 180;
-      if (runningBytes + nextCost > maxBundleBytes && functions.length > 0) {
+      const next = { id: `fn_${functions.length}`, ...fn, code };
+      // What it takes in the JSON that is sent: escaped line breaks and quotes, and its line in executionPath.
+      const nextCost = bytes(JSON.stringify(next)) + bytes(`${fn.file}:${fn.symbol} [${fn.layer}]`) + 4;
+      if (runningBytes + nextCost > maxBundleBytes - BUNDLE_HEADER_BYTES && functions.length > 0) {
         truncated = true;
+        omittedFunctions.push(`${fn.file}:${fn.symbol}`);
         continue;
       }
       runningBytes += nextCost;
-      functions.push({
-        id: `fn_${functions.length}`,
-        ...fn,
-        code,
-      });
+      functions.push(next);
     }
   }
 
@@ -576,6 +585,7 @@ export async function buildE2ESecurityTraceBundle({
     executionPath,
     authMiddlewareExecuted,
     truncated,
+    omittedFunctions,
     functions,
     metrics: {
       coveredRepoFiles: scripts.length,

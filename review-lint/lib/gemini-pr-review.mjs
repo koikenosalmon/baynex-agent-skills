@@ -2,6 +2,7 @@ import {
   decisionModel,
   decisionPlan,
   DEFAULT_GEMINI_MAX_INPUT_BYTES,
+  DEFAULT_GEMINI_MAX_QUESTIONS,
   DEFAULT_GEMINI_MAX_USD,
   liveDecisionTransport,
   runDecisions,
@@ -11,7 +12,7 @@ import { reviewRequestEvidence } from './pr-review-evidence.mjs';
 import { hash, LintError } from './util.mjs';
 import { RULES } from './rules.mjs';
 
-export { liveDecisionTransport };
+export { DEFAULT_GEMINI_MAX_QUESTIONS, liveDecisionTransport };
 
 const COMPACT_REFERENCE_THRESHOLD = 24;
 const SINGLE_REQUEST_TIMEOUT_MS = 60000;
@@ -132,6 +133,36 @@ export const geminiRequestBytes = ({ gemini, base, head, policy, locations, diag
   return decisionPlan(gemini.scope, items, context).bytes;
 };
 
+// Not evaluated at all, for a reason that a smaller request may not have. Key, billing, quota and content refusals have
+// reasons of their own and are never asked again here.
+const refusedAsAWhole = ({ items }) =>
+  items.every((item) => item.reason === 'provider_rejected' && !item.findings?.length);
+
+/**
+ * Runs every job and halves the ones the provider refused, down to one file per request. Returns the jobs that hold the
+ * outcome: a file refused on its own, or one there is no budget left to split for, stays unchecked and fails the review.
+ */
+async function runHalvingRefused(jobs, { run, planOf, fitsRun }) {
+  const settled = [];
+  const pending = [...jobs];
+  let sent = 0;
+  while (pending.length) {
+    const job = pending.shift();
+    const receipt = await run(job);
+    sent++;
+    const middle = Math.ceil(job.items.length / 2);
+    const halves = [job.items.slice(0, middle), job.items.slice(middle)].map((items) => ({ ...job, items }));
+    // A refused request was not evaluated: its halves take its place in the cost, but it still counts as a request.
+    const split =
+      job.items.length > 1 &&
+      refusedAsAWhole(receipt) &&
+      fitsRun([...settled, ...halves, ...pending].map(planOf), sent + halves.length + pending.length);
+    if (split) pending.unshift(...halves);
+    else settled.push(job);
+  }
+  return settled;
+}
+
 export async function reviewGeminiPlan({
   gemini,
   base,
@@ -151,7 +182,7 @@ export async function reviewGeminiPlan({
     throw Error('invalid_pr_scope');
   const diffDigest = hash(evidence.map(({ file, patch }) => ({ file, patch })));
   const version = [prNumber, base, head, diffDigest].join('/');
-  const jobs = [];
+  const planned = [];
   const maxInputBytes = Math.min(gemini.maxInputBytes, policy.limits.maxRequestBytes, DEFAULT_GEMINI_MAX_INPUT_BYTES);
   const maxUsd = Math.min(gemini.maxUsd, policy.limits.maxCostUsd, DEFAULT_GEMINI_MAX_USD);
   for (const [requestIndex, { body, items: files }] of requests.entries()) {
@@ -160,21 +191,21 @@ export async function reviewGeminiPlan({
     let items = [];
     for (const item of job.items) {
       const combined = decisionPlan(scope, [...items, item], context);
-      if (items.length && (combined.bytes > maxInputBytes || Object.keys(combined.body.questions).length > 1000)) {
-        jobs.push({ context, items, requestIndex: requestIndex + 1 });
+      if (items.length && (combined.bytes > maxInputBytes || Object.keys(combined.body.questions).length > DEFAULT_GEMINI_MAX_QUESTIONS)) {
+        planned.push({ context, items, requestIndex: requestIndex + 1 });
         items = [];
       }
       items.push(item);
     }
-    jobs.push({ context, items, requestIndex: requestIndex + 1 });
+    planned.push({ context, items, requestIndex: requestIndex + 1 });
   }
-  const plans = jobs.map((job) => decisionPlan(scope, job.items, job.context));
-  if (
-    plans.length > policy.limits.maxRequests ||
-    plans.some((p) => p.bytes > maxInputBytes) ||
-    plans.reduce((s, p) => s + p.cost, 0) > maxUsd ||
-    plans.reduce((s, p) => s + p.bytes + 512, 0) > policy.limits.maxInputTokens
-  )
+  const planOf = (job) => decisionPlan(scope, job.items, job.context);
+  const fitsRun = (plans, requestCount) =>
+    requestCount <= policy.limits.maxRequests &&
+    plans.every((p) => p.bytes <= maxInputBytes) &&
+    plans.reduce((s, p) => s + p.cost, 0) <= maxUsd &&
+    plans.reduce((s, p) => s + p.bytes + 512, 0) <= policy.limits.maxInputTokens;
+  if (!fitsRun(planned.map(planOf), planned.length))
     throw new LintError('request_budget', 'Gemini requests exceed authorized review limits');
   const checked = [...reused.checked],
     uncertainty = [...reused.uncertainty],
@@ -182,9 +213,8 @@ export async function reviewGeminiPlan({
     jobIds = [];
   const deadline = Date.now() + gemini.timeoutMs;
   const remainingTimeout = () => Math.min(SINGLE_REQUEST_TIMEOUT_MS, Math.max(0, deadline - Date.now()));
-  for (const job of jobs) {
-    await runDecisions({ ...gemini, ...job, maxInputBytes, maxUsd, timeoutMs: remainingTimeout() });
-  }
+  const run = (job) => runDecisions({ ...gemini, ...job, maxInputBytes, maxUsd, timeoutMs: remainingTimeout() });
+  const jobs = await runHalvingRefused(planned, { run, planOf, fitsRun });
   // Recheck earlier groups as well when combining the verdict. A missing
   // receipt is never submitted by this readback.
   const receipts = [];
