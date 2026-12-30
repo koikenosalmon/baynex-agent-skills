@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { acceptsBase, directMergeRefusal, readReleasePolicy } from './release-branches.mjs';
+import { directMergeRefusal, readReleasePolicy, reviewContext } from './release-branches.mjs';
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/-]+$/;
@@ -28,7 +28,7 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
   const repo = env.GITHUB_REPOSITORY || '';
   const allowedRepo = env.REVIEW_ALLOWED_REPOSITORY || '';
   const baseBranch = env.REVIEW_BASE_BRANCH || 'main';
-  const context = env.REVIEW_STATUS_CONTEXT || 'Decisions code diff review';
+  const defaultContext = env.REVIEW_STATUS_CONTEXT || 'Decisions code diff review';
   const requested = env.PR_NUMBER || '';
   const rolloutPath = env.REVIEW_ROLLOUT_PATH || '';
 
@@ -93,6 +93,7 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
   }
 
   for (const pr of candidates()) {
+    const context = reviewContext(pr.base?.ref, baseBranch, defaultContext);
     const isCanaryPr = Boolean(
       pr.head?.ref?.startsWith('canary/') ||
       (Array.isArray(pr.labels) && pr.labels.some((label) => label?.name === 'canary-probe')),
@@ -105,7 +106,7 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
       !Number.isSafeInteger(pr.number) ||
       pr.number < 1 ||
       (pr.draft && !draftAllowed) ||
-      !acceptsBase(pr.base?.ref, baseBranch) ||
+      !context ||
       pr.head?.repo?.full_name !== repo ||
       (pr.state !== 'open' && !pr.merged_at) ||
       !SHA_PATTERN.test(pr.base?.sha || '') ||
@@ -135,7 +136,7 @@ export async function selectPrForReview(env = process.env, { cwd = process.cwd()
       contextPaths = null; // Let the evaluator record an incomplete review on this head.
     }
     writeFileSync(env.PR_CONTEXT_FILE, JSON.stringify(contextPaths), { flag: 'wx', mode: 0o600 });
-    appendFileSync(env.GITHUB_OUTPUT, `number=${pr.number}\nbase=${base}\nhead=${pr.head.sha}\n`);
+    appendFileSync(env.GITHUB_OUTPUT, `number=${pr.number}\nbase=${base}\nhead=${pr.head.sha}\ncontext=${context}\n`);
     console.log(`Selected PR #${pr.number} at ${pr.head.sha}`);
     return { number: pr.number, base, head: pr.head.sha, contextPaths };
   }

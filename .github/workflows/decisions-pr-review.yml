@@ -131,9 +131,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.select.outputs.head }}
+          REVIEW_CONTEXT: ${{ steps.select.outputs.context }}
         run: |
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent \
-            -f context='Decisions code diff review' -f state=pending \
+            -f context="$REVIEW_CONTEXT" -f state=pending \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
       # Signed with the review key, so a file written by any other job counts as absent. Each push then pays only for what changed.
@@ -286,11 +287,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.select.outputs.head }}
+          REVIEW_CONTEXT: ${{ steps.select.outputs.context }}
           STATE: ${{ steps.evaluate.outputs.state || 'error' }}
           DESCRIPTION: ${{ steps.spend.outputs.stop || steps.evaluate.outputs.description || (steps.evaluate.outputs.state == 'error' && 'No verified evaluation' || 'Decisions code diff review') }}
         run: |
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" --silent \
-            -f context='Decisions code diff review' -f state="$STATE" -f description="$DESCRIPTION" \
+            -f context="$REVIEW_CONTEXT" -f state="$STATE" -f description="$DESCRIPTION" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
       # A save that fails only prints a warning. After the verdict is published, so this turns the run red but stops no review.
