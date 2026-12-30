@@ -57,6 +57,8 @@ node /path/to/harness/scripts/baynex-harness.mjs init \
 配置・更新されるワークフロー:
 1. `.github/workflows/decisions-pr-review.yml` — Layer 1 レビュー本体（`pull-requests: write` + `post-pr-comment: true` + `statuses: write`）
 2. `.github/workflows/decisions-pr-signal.yml` — BX-182 Stage 1（`branches: [main]` または `[dev]`、`contents: read`・シークレットゼロ）
+   - 既定ブランチが `main` で `dev` も使う場合は、`branches: [main, dev, 'release*']` とする。`dev` 宛ての結果は `Decisions code diff review (dev)` という別名で付くため、`dev` の必須チェックにはこの名前を登録する。`dev` での合格が、同じコミットの `main` 宛てPRに流用されることはない。`dev` ではセキュリティ追跡レビューを起動しない。
+   - 同じコミットから `main` と `dev` の両方へPRを出すと、自動起動は片方だけになる。もう片方は未審査のまま止まるので、`decisions-pr-review.yml` をPR番号付きで手動起動する。
 3. `.github/workflows/decisions-pr-dispatch.yml` — BX-182 Stage 2（`workflow_run`、デフォルトブランチ自動追従、`GITHUB_TOKEN` 完結）
 4. `.review-lint.json` — 未存在時のみ生成（SQL マイグレーション・テスト用 `exceptions` 付き最小構成。既存ファイルは破壊せず保持）
 

@@ -21,6 +21,17 @@ export const releaseVersion = branch => RELEASE_BRANCH.exec(String(branch ?? '')
 export const isReleaseBranch = branch => releaseVersion(branch) !== null;
 /** A pull request is reviewed when it targets the default branch or a release branch. */
 export const acceptsBase = (base, defaultBranch = 'main') => base === defaultBranch || isReleaseBranch(base);
+/** Where a product collects work before the default branch. Its pull requests are reviewed too, once the signal workflow lists it. */
+export const INTEGRATION_BRANCH = 'dev';
+/**
+ * The status name a review of a pull request into `base` reports under, or null when that base is not reviewed.
+ * A commit status belongs to a commit, not to a pull request. The integration branch therefore has its own name: a small change
+ * passed there must not satisfy the same commit's pull request into the default branch, which can carry far more.
+ */
+export function reviewContext(base, defaultBranch, context) {
+  if (acceptsBase(base, defaultBranch)) return context;
+  return base === INTEGRATION_BRANCH ? `${context} (${INTEGRATION_BRANCH})` : null;
+}
 /** The automatic merge of a deployed release into the default branch. */
 export const isPromotion = (pr, defaultBranch = 'main') => pr?.base?.ref === defaultBranch && isReleaseBranch(pr?.head?.ref)
   && pr.head?.repo?.full_name === pr.base?.repo?.full_name;
