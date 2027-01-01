@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "bc81b137ac3ee9a3f97d4b93f4c2139dc593ee9f",
-  "exportedAt": "2026-12-30T12:33:11.302Z",
+  "sourceCommit": "8e4b9e986f38e917825e4f865935569b9f1c8c2e",
+  "exportedAt": "2027-01-01T11:15:27.251Z",
   "kitRepository": "koikenosalmon/baynex-agent-skills",
   "files": [
     {
@@ -171,8 +171,8 @@
     },
     {
       "path": "harness/scripts/feature-manifest.mjs",
-      "sha256": "ac4b7e4e75bab5827491ce9c9ca5178951f19d97d3efd79b171db6eebbcbca10",
-      "bytes": 19062
+      "sha256": "8102552e297e46f5872cbc13d2d18e44bbdbfc06ee70660a4401bbec276d6c0b",
+      "bytes": 22748
     },
     {
       "path": "harness/scripts/feature-sync-client.mjs",
@@ -261,13 +261,13 @@
     },
     {
       "path": "harness/scripts/storybook-gate.mjs",
-      "sha256": "36c2539929355287731cb2e55504a6b0c00f35c3230f7b1b11c5accc9078c357",
-      "bytes": 17924
+      "sha256": "90b24455f7941c36623ff5d8bf8eac9bad78d4f409bb246aa1f04541a31af3c5",
+      "bytes": 24188
     },
     {
       "path": "harness/scripts/storybook-verify.mjs",
-      "sha256": "467090c4286c093164da7bbacb720282daae04b6d3d7f148e4cf1ac521b39958",
-      "bytes": 15432
+      "sha256": "ddf2a6b170cfa6db6752d3a68a3597593e880370e3ea9f613bbe3203e4fa1f0e",
+      "bytes": 15952
     },
     {
       "path": "harness/skills/baynex-dev/agents/openai.yaml",
@@ -456,8 +456,8 @@
     },
     {
       "path": "harness/STORYBOOK_GATE_GUIDE.md",
-      "sha256": "c014fad840eb3c86e6752b6852cccd661ab00fc5ab9d34007001d2d3229d0acb",
-      "bytes": 5834
+      "sha256": "fb0f704ac93f0c9e236c20532d3e19387f5d51f0e79d76a830202049f83ff8b3",
+      "bytes": 6400
     },
     {
       "path": "harness/templates/caller-anti-prompt-patch-gate.yml",
@@ -1048,6 +1048,16 @@
       "path": "harness/scripts/review-spend-cap.mjs",
       "sha256": "a05e195f148a9a7203e1c0afe4b4798e87774596eae6dbb367b5e917d9852309",
       "bytes": 3247
+    },
+    {
+      "path": "harness/scripts/dart-source.mjs",
+      "sha256": "aad37bbba13e4bc3b98a4a306d1c33cc683d6a357b1766d342b92bdbc96881b7",
+      "bytes": 9569
+    },
+    {
+      "path": "harness/scripts/screen-transitions.mjs",
+      "sha256": "b8b118ef92be39868da88a489a38091ab577e9a4c546b760d08fb30cbed8c229",
+      "bytes": 22360
     }
   ]
 }

@@ -6,7 +6,7 @@
 
 | 段階 | 実行場所 | 不合格になる条件 |
 | --- | --- | --- |
-| 登録チェック `storybook-gate.mjs check` | PR と既定ブランチ | 変更した画面が `sources` に未登録／どの登録画面からも使われていない UI／画面だけ変わりストーリーが古い／ストーリー・画面ファイル・title がない／`interactive_ui` 機能の `expectedUiStates` に触れる画面がない |
+| 登録チェック `storybook-gate.mjs check` | PR と既定ブランチ | 変更した画面が `sources` に未登録／どの登録画面からも使われていない UI／画面だけ変わりストーリーが古い／ストーリー・画面ファイル・title がない／登録画面のストーリーのうち、登録されていないものがある（撮影も審査もされないため）／変更した画面が遷移先としてだけ開き（ルーターの行き先、別の画面の上に開く画面）、どのストーリーも組み立てず、アプリのルーターを動かすストーリーもその場所を開いていない（ほかの画面の `sources` に載せても誰にも見えないため）／`interactive_ui` 機能の `expectedUiStates` に触れる画面がない |
 | 動作確認 `storybook-gate.mjs verify` | PR（画面に影響するとき）と公開前 | 指定した画面が起動しない／白画面／エラーが出る／触れる部品がない／押しても変わらない／CanvasKit が未同梱／外部通信がある（Flutter の代替フォントを除く） |
 | 台帳照合 `--require-catalog-coverage` | 公開直後 | Baynex の UI 画面一覧に、触れる画面のない画面が残っている（廃止済みと、設計案だけの画面を除く） |
 
@@ -49,6 +49,7 @@
 | コード | 直し方 |
 | --- | --- |
 | `screen_unregistered` / `ui_unregistered` | ストーリーを作り、画面ファイルを `sources` に加える |
+| `story_unregistered` | そのストーリーを `screens` に追加する。使っていないなら消す |
 | `story_stale` | ストーリーを更新する。できれば本物の部品を使う形に変える |
 | `feature_story_missing` | その機能・状態のストーリーを作る |
 | `story_not_booted` | 端末専用の部品や `document.cookie` など、隔離された画面で使えない処理を外す |

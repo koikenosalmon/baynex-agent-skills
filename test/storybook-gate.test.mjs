@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadScreensConfig } from '../harness/scripts/baynex-storybook-sync.mjs';
 import { checkStorybook, parseNoVisualChange, readRepository } from '../harness/scripts/storybook-gate.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -74,6 +75,100 @@ test('NEGATIVE: a new screen without a story is rejected, even when a registered
   assert.deepEqual(codes(judge({ edits: { 'app/lib/features/profile/profile_body.dart': widget('ProfileBody') } })), ['ui_unregistered']);
 });
 
+const PLAYER = 'app/lib/features/home/player_page.dart';
+const HOME = 'app/lib/features/home/home_screen.dart';
+const HOME_STORY = 'app/lib/storybook/home_story.dart';
+const openingHome = push => widget('HomeScreen', "import 'home_card.dart';\nimport 'player_page.dart';").replace('\n}\n', `\n  void open(BuildContext context) => ${push};\n}\n`);
+const PUSH = 'Navigator.of(context).push<void>(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => const PlayerPage()))';
+const withPlayer = () => {
+  const config = baseConfig();
+  config.screens[0].sources.push(PLAYER);
+  return config;
+};
+
+test('NEGATIVE: a page opened on top of a registered screen is rejected until a story builds it', () => {
+  const edits = { [PLAYER]: widget('PlayerPage'), [HOME]: openingHome(PUSH) };
+  const unseen = judge({ edits, config: withPlayer() });
+  assert.deepEqual(codes(unseen), ['page_never_shown']);
+  assert.equal(unseen.findings[0].path, PLAYER);
+  assert.match(unseen.findings[0].message, /PlayerPage/);
+  // Re-exporting, mentioning or declaring "no visual change" shows it to nobody either.
+  const story = baseFiles()[HOME_STORY];
+  const mention = `export 'package:demo_app/features/home/player_page.dart' show PlayerPage;\n${story}// PlayerPage()\nconst note = 'PlayerPage()';\n`;
+  assert.deepEqual(codes(judge({ edits: { ...edits, [HOME_STORY]: mention }, config: withPlayer(), body: REASON })), ['page_never_shown']);
+  // A story outside the Storybook app is not shown.
+  assert.deepEqual(codes(judge({ edits: { ...edits, 'app/lib/storybook/orphan.dart': 'final page = PlayerPage();\n' }, config: withPlayer() })), ['page_never_shown']);
+  assert.deepEqual(codes(judge({ edits: { ...edits, [HOME_STORY]: `${story}final page = const PlayerPage();\n` }, config: withPlayer() })), []);
+  // The body without the route around it is the same picture.
+  const split = `${widget('PlayerPage')}class PlayerView extends StatelessWidget {}\n`;
+  assert.deepEqual(codes(judge({ edits: { ...edits, [PLAYER]: split, [HOME_STORY]: `${story}final page = PlayerView();\n` }, config: withPlayer() })), []);
+});
+
+test('every way of opening a page on top counts, and a page also drawn in place does not', () => {
+  for (const push of [
+    'showDialog<void>(context: context, builder: (_) => const PlayerPage())',
+    'showModalBottomSheet<Map<String, int>>(context: context, builder: (_) => ProviderScope(child: PlayerPage()))',
+    'Navigator.push(context, PageRouteBuilder(pageBuilder: (_, _, _) => PlayerPage.preview()))',
+  ]) assert.deepEqual(codes(judge({ edits: { [PLAYER]: widget('PlayerPage'), [HOME]: openingHome(push) }, config: withPlayer() })), ['page_never_shown'], push);
+  const inPlace = openingHome(PUSH).replace("const Text('HomeScreen')", 'const PlayerPage()');
+  assert.deepEqual(codes(judge({ edits: { [PLAYER]: widget('PlayerPage'), [HOME]: inPlace }, config: withPlayer() })), []);
+});
+
+const ROUTES = 'app/lib/routes/router.dart';
+const routesOf = entries => `import 'package:go_router/go_router.dart';\nimport '../features/home/player_page.dart';\nGoRouter createRouter({String initialLocation = '/home'}) {\n  final router = GoRouter(initialLocation: initialLocation, routes: ${entries});\n  return router;\n}\n`;
+const DETAIL = "[GoRoute(path: '/swings', builder: (_, _) => const SizedBox(), routes: [GoRoute(path: ':id', builder: (_, state) => PlayerPage(id: state.pathParameters['id']))])]";
+const withPlayerScreen = () => {
+  const config = baseConfig();
+  config.screens.push(entry('demo-home--player', 'normal', 'demo-home--player/normal', PLAYER));
+  return config;
+};
+const PLAYER_STORY = `${baseFiles()[HOME_STORY]}const playerId = 'demo-home--player/normal';\n`;
+const routed = (story, entries = DETAIL) => judge({
+  edits: { [PLAYER]: widget('PlayerPage'), [ROUTES]: routesOf(entries), [HOME_STORY]: `${PLAYER_STORY}${story}` }, config: withPlayerScreen(), body: REASON,
+});
+
+test('NEGATIVE: a page only the router opens is rejected until a story shows it', () => {
+  assert.deepEqual(codes(routed('')), ['page_never_shown']);
+  assert.equal(routed('').findings[0].path, PLAYER);
+  assert.deepEqual(codes(routed('final page = PlayerPage();\n')), []);
+  // A path in sample data opens nothing while the stories do not run the app's router.
+  assert.deepEqual(codes(routed("const link = '/swings/s-1';\n")), ['page_never_shown']);
+  assert.deepEqual(codes(routed("final router = GoRouter(initialLocation: '/swings/s-1', routes: []);\n")), ['page_never_shown']);
+});
+
+test('a story that runs the app router shows the pages at the locations it names, and no others', () => {
+  const run = location => `final app = App(router: createRouter(initialLocation: '${location}'));\n`;
+  for (const location of ['/swings/s-1', '/swings/s-1?tab=video', '/swings/$id', '/swings/${swing.id}']) assert.deepEqual(codes(routed(run(location))), [], location);
+  for (const location of ['/swings', '/swings/s-1/edit', '/home']) assert.deepEqual(codes(routed(run(location))), ['page_never_shown'], location);
+  // Routes kept in a list of their own may be mounted under any path; a path held in a constant cannot be compared.
+  const nested = "[GoRoute(path: 'swing/:id', pageBuilder: (_, _) => MaterialPage<void>(child: PlayerPage()))]";
+  assert.deepEqual(codes(routed(run('/records/swing/s-1'), nested)), []);
+  assert.deepEqual(codes(routed(run('/records'), nested)), ['page_never_shown']);
+  assert.deepEqual(codes(routed(run('/home'), '[GoRoute(path: playerPath, builder: (_, _) => const PlayerPage())]')), []);
+});
+
+test('a story that opens the app widget runs its router too', () => {
+  const edits = {
+    [PLAYER]: widget('PlayerPage'), [ROUTES]: routesOf("[GoRoute(path: '/home', builder: (_, _) => const PlayerPage())]"),
+    'app/lib/app.dart': "class DemoApp extends StatelessWidget { Widget build(BuildContext context) => MaterialApp.router(routerConfig: createRouter()); }\n",
+  };
+  const verdict = story => codes(judge({ edits: { ...edits, [HOME_STORY]: `${PLAYER_STORY}${story}` }, config: withPlayerScreen(), body: REASON }));
+  assert.deepEqual(verdict("final app = DemoApp();\nconst start = '/home';\n"), []);
+  assert.deepEqual(verdict("const start = '/home';\n"), ['page_never_shown']);
+});
+
+test('an old unseen page does not block a change that leaves it alone', () => {
+  const edits = { [PLAYER]: widget('PlayerPage'), [HOME]: openingHome(PUSH) };
+  const before = { ...baseFiles(), ...edits };
+  const change = path => checkStorybook({
+    config: withPlayer(), manifest: baseManifest(), files: Object.keys(before), changes: [{ path, status: 'M' }],
+    read: file => (file === path ? `${before[file]}const added = Text('新しい表示');\n` : before[file] ?? null), readBase: file => before[file] ?? null,
+  });
+  assert.deepEqual(codes(change('app/lib/features/home/home_card.dart')), []);
+  assert.deepEqual(codes(change(HOME)), []);
+  assert.deepEqual(codes(change(PLAYER)), ['page_never_shown']);
+});
+
 test('NEGATIVE: a changed screen whose story stays old is rejected until the story follows', () => {
   const screen = 'app/lib/features/settings/settings_screen.dart';
   const tile = 'app/lib/features/settings/settings_tile.dart';
@@ -103,11 +198,11 @@ test('a story built from the production widget follows the screen, and invisible
 
 test('NEGATIVE: broken links between registry, story, screen and feature are rejected without any diff', () => {
   const withScreens = change => { const config = baseConfig(); change(config); return codes(judge({ config })); };
-  assert.deepEqual(withScreens(config => { config.screens[0].storyId = 'demo-home/typo'; }), ['story_missing']);
+  assert.deepEqual(withScreens(config => { config.screens[0].storyId = 'demo-home/typo'; }), ['story_missing', 'story_unregistered']);
   assert.deepEqual(withScreens(config => { config.screens[0].sources = []; }), ['source_missing']);
   assert.deepEqual(withScreens(config => { config.screens[0].title = ' '; }), ['title_missing']);
   assert.deepEqual(withScreens(config => { config.screens.push({ ...config.screens[0] }); }), ['duplicate_entry', 'duplicate_entry']);
-  assert.deepEqual(withScreens(config => { config.screens.pop(); }), ['feature_story_missing']);
+  assert.deepEqual(withScreens(config => { config.screens.pop(); }), ['story_unregistered', 'feature_story_missing']);
   assert.deepEqual(withScreens(config => { config.screens[0].screenId = 'unknown'; }), ['screen_without_feature', 'feature_story_missing']);
   assert.deepEqual(withScreens(config => { delete config.gate; }), ['gate_config_missing']);
   assert.deepEqual(withScreens(config => { config.gate.packageRoot = '../elsewhere'; }), ['gate_config_missing']);
@@ -133,6 +228,47 @@ test('NEGATIVE: the list of features without a story can only shrink', () => {
   const vague = structuredClone(pending);
   vague.gate.pendingFeatures[0].reason = '後で';
   assert.deepEqual(codes(judge({ manifest, config: vague })), ['pending_reason_missing']);
+});
+
+test('NEGATIVE: bundling multiple independent screen files into one entry is rejected and allowlist can only shrink', () => {
+  const edits = {
+    'app/lib/features/profile/profile_screen.dart': widget('ProfileScreen'),
+  };
+  const bundled = baseConfig();
+  bundled.screens[0].sources = [
+    'app/lib/features/home/home_screen.dart',
+    'app/lib/features/profile/profile_screen.dart',
+  ];
+  assert.deepEqual(codes(judge({ edits, config: bundled, hasDiff: false })), ['screen_sources_bundled']);
+
+  const allowed = structuredClone(bundled);
+  allowed.gate.pendingBundledScreens = [{ screenId: 'demo-home', reason: '導入時点の統合枠、別作業で分割予定' }];
+  assert.equal(judge({ edits, config: allowed, hasDiff: false }).ok, true);
+  // First introduction (base lacks pendingBundledScreens) is allowed once.
+  assert.equal(judge({ edits, config: allowed, previousConfig: baseConfig(), hasDiff: false }).ok, true);
+  // Once introduced, adding another entry is rejected.
+  const previousWithAllowlist = baseConfig();
+  previousWithAllowlist.gate.pendingBundledScreens = [];
+  assert.deepEqual(codes(judge({ edits, config: allowed, previousConfig: previousWithAllowlist, hasDiff: false })), ['pending_bundled_added']);
+
+  const vague = structuredClone(allowed);
+  vague.gate.pendingBundledScreens[0].reason = '後で';
+  assert.deepEqual(codes(judge({ edits, config: vague, hasDiff: false })), ['pending_reason_missing']);
+
+  // Importing a sub-screen within the same entry is still one connected component.
+  const connected = baseConfig();
+  connected.screens[0].sources = [
+    'app/lib/features/home/home_screen.dart',
+    'app/lib/features/profile/profile_screen.dart',
+  ];
+  assert.equal(judge({
+    edits: {
+      ...edits,
+      'app/lib/features/home/home_screen.dart': widget('HomeScreen', "import 'home_card.dart';\nimport '../profile/profile_screen.dart';"),
+    },
+    config: connected,
+    hasDiff: false,
+  }).ok, true);
 });
 
 test('the no-visual-change declaration needs a real reason on its own line', () => {
@@ -173,4 +309,32 @@ test('the command reads the merge commit of a pull request and exits 1 with the 
   assert.match(rejected.stdout, /\[screen_unregistered\] app\/lib\/features\/profile\/profile_screen\.dart/);
   assert.equal(run('--base', 'no-such-ref').status, 2);
   assert.equal(run('--unknown', 'x').status, 2);
+});
+
+test('NEGATIVE: a story of a registered screen that is not registered itself is rejected', () => {
+  const catalog = 'app/lib/storybook/catalog.dart';
+  const withStory = line => judge({ edits: { [catalog]: `${baseFiles()[catalog]}${line}\n` } });
+  for (const line of ["final app = switch (id) { 'demo-home--dev-mode/normal' => 1, _ => 0 };", 'final story = Story(id: "demo-home/dev-mode");',
+    "const stories = {'demo-settings--slow/slow': 1};",
+    // A whole family nobody registered: the screen name itself is unknown to the registry.
+    "const ids = {'demo-detail--loading/loading'};"]) {
+    const { ok, findings } = withStory(line);
+    assert.equal(ok, false, line);
+    assert.deepEqual(findings.map(({ code, path }) => ({ code, path })), [{ code: 'story_unregistered', path: catalog }], line);
+  }
+  // Found without a diff as well, so an old gap cannot stay hidden.
+  const files = { ...baseFiles(), [catalog]: `${baseFiles()[catalog]}const id = 'demo-home--dev-mode/normal';\n` };
+  assert.deepEqual(codes(checkStorybook({ config: baseConfig(), manifest: baseManifest(), files: Object.keys(files), read: path => files[path] ?? null })), ['story_unregistered']);
+  // Registering it is the fix.
+  const config = baseConfig();
+  config.screens.push(entry('demo-home--dev-mode', 'normal', 'demo-home--dev-mode/normal', 'app/lib/features/home/home_screen.dart'));
+  assert.deepEqual(codes(judge({ config, edits: { [catalog]: `${baseFiles()[catalog]}const id = 'demo-home--dev-mode/normal';\n` } })), []);
+});
+
+test('sample data, comments, other paths and files outside the Storybook are not taken for stories', () => {
+  const catalog = 'app/lib/storybook/catalog.dart';
+  for (const line of ["const sample = {'storyId': 'demo-home/empty'};", "// 'demo-home/old'", "const type = 'image/png';", "import 'demo-home/normal.dart';"]) {
+    assert.deepEqual(codes(judge({ edits: { [catalog]: `${baseFiles()[catalog]}${line}\n` } })), [], line);
+  }
+  assert.deepEqual(codes(judge({ edits: { 'app/lib/storybook/unused.dart': "const id = 'demo-home/draft';\n" } })), []);
 });
