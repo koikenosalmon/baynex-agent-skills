@@ -7,11 +7,13 @@ export const MAX_COST_USD = 0.5;
 
 // Return the final provider payloads together with the manifest of the evidence
 // each contains. Throw before any transport call if a complete plan cannot fit.
-export function planReviewRequests({ policy, evidence, expandedEvidence, questions, context, requested, makeBody, measure = null }) {
+export function planReviewRequests({ policy, evidence, expandedEvidence, questions, context, requested, makeBody, measure = null, maxQuestions = Infinity }) {
   const { limits, pricing } = policy;
   const bytes = Math.min(MAX_REQUEST_BYTES, limits.maxRequestBytes);
   const cost = Math.min(MAX_COST_USD, limits.maxCostUsd);
-  const compact = questions.map(question => ({ ...question, choices: question.choices.map(({ value }) => ({ value })) }));
+  // A `defined` question is short already and its reviewer does not restore a dropped description: the provider was sent
+  // questions without any choice and refused the whole review (#917).
+  const compact = questions.map(question => question.defined ? question : ({ ...question, choices: question.choices.map(({ value }) => ({ value })) }));
   const required = context.selected.filter(({ file }) => requested.includes(file));
   const optional = context.selected.filter(({ file }) => !requested.includes(file));
   function draft(items, questions, selected) {
@@ -22,8 +24,8 @@ export function planReviewRequests({ policy, evidence, expandedEvidence, questio
     // The provider may take the request in another shape: the size limit applies to what is really sent.
     return { body, items, selected, missing, estimate: measure ? { ...estimate, bytes: measure({ body, items }) } : estimate };
   }
-  function fitsRequest({ estimate }) {
-    return estimate.bytes <= bytes;
+  function fitsRequest({ estimate, body }) {
+    return estimate.bytes <= bytes && body.questions.length <= maxQuestions;
   }
   function fitsRun(requests) {
     return requests.length <= limits.maxRequests && requests.every(fitsRequest) &&

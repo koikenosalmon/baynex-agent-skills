@@ -28,7 +28,7 @@ const regular = mode => ['000000', '100644', '100755'].includes(mode);
 export async function reviewPullRequest({ repo, base, head, contextPaths = [], diagnose = false, gemini, transport, prNumber = gemini?.prNumber ?? null, withholdCredentials = false, format = null }) {
   const [
     { evidenceDiagnosticInstruction, evidenceQuestions, reviewRequestEvidence }, { loadPolicy, sectionsOf },
-    { createTransport, validateResponse }, , { geminiRequestBytes, liveDecisionTransport, reviewGeminiPlan }, , { git }, { compactQuestion, compactQuestionGuide, FULLY_WORDED_RULES, stablePrefix },
+    { createTransport, validateResponse }, , { DEFAULT_GEMINI_MAX_QUESTIONS, geminiRequestBytes, liveDecisionTransport, reviewGeminiPlan }, , { git }, { compactQuestion, compactQuestionGuide, FULLY_WORDED_RULES, stablePrefix },
     { prContext, referencedContracts, smallHunkVersions }, { validateContextPaths },
     { MAX_DIFF_BYTES, planReviewRequests }, { reviewLayers }, { candidatesFor, RULES },
     { generatedPath, matches, redactSensitive, secretPath, sensitiveText }, { LintError }, { sourceExtension },
@@ -152,7 +152,7 @@ export async function reviewPullRequest({ repo, base, head, contextPaths = [], d
   if (diagnose) prefix.input[0].content.push({ type: 'input_text', text: evidenceDiagnosticInstruction });
   const reviewQuestions = diagnose ? evidenceQuestions(questions) : asked;
   const requests = !asked.length ? [] : planReviewRequests({ policy, evidence: askedEvidence, expandedEvidence: askedExpanded, questions: reviewQuestions, context, requested, makeBody,
-    ...(gemini ? { measure: geminiRequestBytes({ gemini, base, head, policy, locations, diagnose }) } : {}) });
+    ...(gemini ? { maxQuestions: DEFAULT_GEMINI_MAX_QUESTIONS, measure: geminiRequestBytes({ gemini, base, head, policy, locations, diagnose }) } : {}) });
   if (gemini) {
     const result = await reviewGeminiPlan({ gemini, base, head, policy, requests, locations, evidence, skipped, diagnose, docs, docsMissing, reused });
     if (ledger) {

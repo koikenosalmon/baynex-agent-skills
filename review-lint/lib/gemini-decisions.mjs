@@ -6,6 +6,14 @@ import { atomicJSON, bytes, canonical, hash, readJSON } from './util.mjs';
 export const decisionModel = 'gemini-decision-2';
 export const DEFAULT_GEMINI_MAX_INPUT_BYTES = 256_000;
 export const DEFAULT_GEMINI_MAX_USD = 0.5;
+// The published schema of a choice question: fewer or more options, or one without a text, get the whole request refused.
+const answerable = (choices) => {
+  const options = Object.values(choices ?? {});
+  return options.length >= 2 && options.length <= 255 && options.every((text) => typeof text === 'string');
+};
+// The documented limit is 1,000. Up to 152 questions are known to be answered; the refusals of 175 and 185 (#837) most
+// likely came from questions without choices (#917), but a smaller request costs little and loses less when it fails.
+export const DEFAULT_GEMINI_MAX_QUESTIONS = 150;
 const unitPrice = 0.1 / 1_000_000;
 const validScope = ['project', 'purpose', 'grant', 'handling', 'rubric'];
 const unknown = (item, reason) => ({
@@ -28,13 +36,87 @@ const PROVIDER_STOPS = new Map([
   [403, 'provider_unauthorized'],
   [429, 'provider_rate_limited']
 ]);
-const PROVIDER_REASONS = new Set([...PROVIDER_STOPS.values(), 'provider_rejected', 'invalid_response']);
+// `provider_rejected` says that this request was not accepted as it is, so a smaller one may be. No other reason does.
+const REQUEST_REFUSALS = new Set([400, 413, 422]);
+const PROVIDER_REASONS = new Set([
+  ...PROVIDER_STOPS.values(),
+  'provider_rejected',
+  'provider_content_blocked',
+  'provider_refused',
+  'invalid_response'
+]);
+// The provider also answers 400 for a blocked input, an invalid key and a project that may not use the API.
+const REFUSAL_CODES = new Map([
+  ...['safety', 'prohibited_content', 'blocklist', 'image_safety', 'content_blocked'].map((code) => [code, 'provider_content_blocked']),
+  ...['api_key_invalid', 'invalid_api_key', 'unauthenticated', 'permission_denied'].map((code) => [code, 'provider_unauthorized']),
+  ['failed_precondition', 'provider_refused']
+]);
+const REFUSAL_LIMITS = [['questions', /question/i], ['tokens', /token|context window/i], ['options', /option|criteria/i], ['bytes', /byte|payload|too large/i]];
+// Error codes of the provider (google.rpc.Code). A code outside this list is not repeated in a log.
+const KNOWN_CODES = new Set([
+  ...REFUSAL_CODES.keys(),
+  ...['invalid_argument', 'invalid_request', 'not_found', 'out_of_range', 'resource_exhausted', 'unimplemented', 'already_exists', 'aborted', 'cancelled', 'deadline_exceeded']
+]);
+const SUMMARY_WORDS = new Set(
+  (
+    'a an and any are as at be been between bytes but by can cannot allowed contain contains count criteria criterion ' +
+    'choice choices context decision decisions duplicate each empty exceed exceeded exceeds expected field fields for found from given ' +
+    'greater has have id ids in input instructions invalid is it key large least length less limit long many maximum max minimum min ' +
+    'missing model more most must name no non not number of on one only option options or out payload per question questions range ' +
+    'received request required requires schema score should size supported than the to token tokens too total type unknown ' +
+    'unsupported value values was were window with'
+  ).split(' ')
+);
+/** A word, a count, or a field path that is made of nothing else. */
+const summaryWord = (word) =>
+  /^(?:i\d+_q\d+(?:_ref)?|[a-z]+|\d{1,7})(?:[._[\]]+(?:i\d+_q\d+(?:_ref)?|[a-z]+|\d{1,7}))*\]?$/i.test(word) &&
+  word.toLowerCase().replace(/i\d+_q\d+(?:_ref)?/g, '').split(/[._[\]]+/).every((part) => !part || /^\d+$/.test(part) || SUMMARY_WORDS.has(part));
+/** What the provider objects to, in the words of this list only: anything else may be source code, a key or a name. */
+function summarizeRefusal(message) {
+  const words = message.slice(0, 2_000).replace(/(\d),(?=\d{3}\b)/g, '$1').split(/\s+/)
+    .map((word) => word.replace(/^["'`(]+|["'`).,:;!?]+$/g, ''))
+    .map((word) => (summaryWord(word) ? word : '…'));
+  const text = words.filter((word, index) => word !== '…' || words[index - 1] !== '…').join(' ').slice(0, 300);
+  return /[a-z0-9]/i.test(text) && !sensitiveText(text) ? text : null;
+}
 const refusalReason = (status) =>
-  PROVIDER_STOPS.get(status) ?? (status >= 400 && status < 500 ? 'provider_rejected' : 'submission_unknown');
+  PROVIDER_STOPS.get(status) ??
+  (REQUEST_REFUSALS.has(status) ? 'provider_rejected' : status >= 400 && status < 500 ? 'provider_refused' : 'submission_unknown');
+
+/** The refusal without anything of the input: the provider's message may repeat it, so only known words are passed on. */
+async function describeRefusal(response) {
+  const reason = refusalReason(response.status);
+  if (!['provider_rejected', 'provider_refused'].includes(reason)) {
+    await response.body?.cancel();
+    return { reason, code: null, limits: [], summary: null };
+  }
+  let error;
+  try {
+    let text = '';
+    const decoder = new TextDecoder();
+    for await (const part of response.body ?? []) {
+      text += decoder.decode(part, { stream: true });
+      if (text.length > 16_384) break;
+    }
+    error = JSON.parse(text).error;
+  } catch {
+    // Without a readable cause the status alone decides.
+  }
+  const details = Array.isArray(error?.details) ? error.details.map((detail) => detail?.reason) : [];
+  const codes = [error?.code, error?.status, ...details].map((value) => String(value).toLowerCase());
+  const code = codes.find((value) => REFUSAL_CODES.has(value)) ?? codes.find((value) => KNOWN_CODES.has(value));
+  const message = typeof error?.message === 'string' ? error.message : '';
+  return {
+    reason: REFUSAL_CODES.get(code) ?? reason,
+    code: code ?? null,
+    limits: REFUSAL_LIMITS.filter(([, pattern]) => pattern.test(message)).map(([name]) => name),
+    summary: summarizeRefusal(message)
+  };
+}
 
 const live = new WeakSet();
 export const liveDecisionTransport = (transport) => live.has(transport);
-export function createGeminiDecisionTransport({ apiKey, fetchImpl = fetch } = {}) {
+export function createGeminiDecisionTransport({ apiKey, fetchImpl = fetch, log = console.error } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw Error('provider_unconfigured');
   // Without credit every further request of this run is refused too: the first answer stands for all of them (#783).
   let unpaid = false;
@@ -49,8 +131,22 @@ export function createGeminiDecisionTransport({ apiKey, fetchImpl = fetch } = {}
     });
     if (!response.ok) {
       unpaid ||= response.status === 402;
-      await response.body?.cancel();
-      throw Error(refusalReason(response.status));
+      const { reason, code, limits, summary } = await describeRefusal(response);
+      log(
+        JSON.stringify({
+          event: 'decisions_request_refused',
+          status: response.status,
+          reason,
+          code,
+          limits,
+          summary,
+          // Question names start with the item they are about; in a code review an item is a changed file.
+          items: new Set(Object.keys(body.questions ?? {}).map((name) => name.split('_')[0])).size,
+          questions: Object.keys(body.questions ?? {}).length,
+          bytes: bytes(body)
+        })
+      );
+      throw Error(reason);
     }
     const reader = response.body.getReader();
     const chunks = [];
@@ -175,6 +271,7 @@ export function decisionPlan(scope, items, context = []) {
       typeof item.version !== 'string' ||
       !item.version ||
       !item.criteria?.length ||
+      item.criteria.some((q) => !q.unavailable && !answerable(q.choices)) ||
       new Set(item.criteria.map((q) => q.name)).size !== item.criteria.length ||
       (item.criteria.some((q) => !q.unavailable) && !Object.keys(item.references).length) ||
       Object.keys(item.references).length > 254
