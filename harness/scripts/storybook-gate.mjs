@@ -10,11 +10,15 @@
 //                   from one; and the story shows the change, either because the Storybook app imports the changed file
 //                   or because the story was edited too. Only that last rule accepts a declaration in the PR body:
 //                     Storybook-No-Visual-Change: <reason, 10+ characters>
+//                   A changed page that only opens on top of another screen must also be built by a story: `sources` of the
+//                   screen below would show it to nobody.
 // Exit 0 passed, 1 violation, 2 usage or environment error. Anything undecidable is a failure.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { loadScreensConfig } from './baynex-storybook-sync.mjs';
+import { unseenPages } from './dart-source.mjs';
+import { statesAdded, undrawnStates, unshownTexts } from './dart-states.mjs';
 import { loadAndValidateManifest, resolveFeatureKeys, storyStateKind } from './feature-manifest.mjs';
 import { DEFAULT_MANIFEST_PATH, isCliEntrypoint, matchAnyGlob } from './feature-sync-client.mjs';
 
@@ -33,6 +37,22 @@ export function dartCode(text) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * Ids of the screen stories a Storybook file names: those of a registered screen, and `<screen>--<variant>/<state>` of any.
+ * Only registered stories are photographed and reviewed, so one left out ships unseen. A value under a quoted key
+ * (`'storyId': '…'`) is sample data, not a story.
+ */
+export function storiesOfScreens(text, screenNames) {
+  const found = [];
+  for (const [, key, , id] of dartCode(text).matchAll(/(['"]\w+['"]\s*:\s*)?(['"])([\w-]+\/[\w-]+)\2/g)) {
+    if (!key && (SCREEN_VARIANT.test(id) || screenNames.has(baseScreenName(id)))) found.push(id);
+  }
+  return found;
+}
+
+const SCREEN_VARIANT = /^\w[\w-]*?--\w[\w-]*\//;
+const baseScreenName = id => id.split('/')[0].split('--')[0];
 
 /** Files one Dart library pulls in, including parts and both sides of a conditional import. */
 export function dartDependencies(path, text, { packageName, packageRoot }) {
@@ -86,7 +106,49 @@ function normalizeGate(gate) {
     storyEntry: gate.storyEntry,
     verifyGlobs: Array.isArray(gate.verifyGlobs) ? gate.verifyGlobs : [],
     pendingFeatures: Array.isArray(gate.pendingFeatures) ? gate.pendingFeatures : [],
+    pendingBundledScreens: Array.isArray(gate.pendingBundledScreens) ? gate.pendingBundledScreens : [],
   };
+}
+
+/** Splits screen-defining files in `sources` into weakly connected import components. */
+export function findBundledScreenComponents(sources, read, options) {
+  const screenFiles = [...new Set(sources)].filter(path => {
+    const text = read(path);
+    return text !== null && SCREEN_CLASS.test(dartCode(text));
+  });
+  if (screenFiles.length < 2) return [];
+  const screenSet = new Set(screenFiles);
+  const adj = new Map(screenFiles.map(path => [path, new Set()]));
+  const closures = new Map(screenFiles.map(path => [path, dependencyClosure([path], read, options)]));
+  for (const a of screenFiles) {
+    for (const b of screenFiles) {
+      if (a === b) continue;
+      if (closures.get(a).has(b) && screenSet.has(b)) {
+        adj.get(a).add(b);
+        adj.get(b).add(a);
+      }
+    }
+  }
+  const visited = new Set();
+  const components = [];
+  for (const start of screenFiles) {
+    if (visited.has(start)) continue;
+    const comp = [];
+    const stack = [start];
+    visited.add(start);
+    while (stack.length) {
+      const cur = stack.pop();
+      comp.push(cur);
+      for (const next of adj.get(cur)) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          stack.push(next);
+        }
+      }
+    }
+    components.push(comp.sort());
+  }
+  return components.length > 1 ? components : [];
 }
 
 /**
@@ -128,6 +190,44 @@ export function checkStorybook({ config, baseConfig = null, manifest, files, rea
     if (!sources.length) fail('source_missing', DEFAULT_SCREENS_FILE, `${label} に対応する画面ファイル（sources）がありません`);
     for (const source of sources) if (read(source) === null) fail('source_missing', source, `${label} の画面ファイルが存在しません`);
     owners.push({ sources, definitions, closure: dependencyClosure(sources, read, graph) });
+  }
+
+  // The other direction: a story nobody registered is a state no capture, review or gallery will ever show.
+  const registeredStories = new Set(screens.map(screen => screen.storyId));
+  const screenNames = new Set(screens.map(screen => baseScreenName(String(screen.storyId ?? ''))));
+  const unregisteredStories = new Map();
+  for (const [path, text] of storyText) {
+    if (!storyClosure.has(path)) continue;
+    for (const id of storiesOfScreens(text, screenNames)) if (!registeredStories.has(id) && !unregisteredStories.has(id)) unregisteredStories.set(id, path);
+  }
+  for (const [id, path] of unregisteredStories) {
+    fail('story_unregistered', path, `ストーリー「${id}」が ${DEFAULT_SCREENS_FILE} に未登録です。未登録の状態は撮影も審査もされずに届くので、screens に追加するか、不要なら消してください`);
+  }
+
+  // Prevent stuffing multiple independent screens into a single Storybook registry slot.
+  const pendingBundled = gate.pendingBundledScreens.map(entry => String(entry?.screenId ?? ''));
+  for (const entry of gate.pendingBundledScreens) {
+    if ([...String(entry?.reason ?? '').trim()].length < REASON_MIN_LENGTH) {
+      fail('pending_reason_missing', DEFAULT_SCREENS_FILE, `pendingBundledScreens の ${entry?.screenId} に理由がありません`);
+    }
+  }
+  // The allowlist of pre-existing bundled slots may only shrink once introduced.
+  const basePendingBundled = Array.isArray(baseConfig?.gate?.pendingBundledScreens)
+    ? baseConfig.gate.pendingBundledScreens.map(entry => String(entry?.screenId ?? ''))
+    : null;
+  if (basePendingBundled) {
+    for (const id of pendingBundled) {
+      if (!basePendingBundled.includes(id)) fail('pending_bundled_added', DEFAULT_SCREENS_FILE, `pendingBundledScreens に ${id} を追加できません。1画面1登録に分けてください`);
+    }
+  }
+  for (const screen of screens) {
+    if (pendingBundled.includes(screen.screenId)) continue;
+    const sources = Array.isArray(screen.sources) ? screen.sources : [];
+    const components = findBundledScreenComponents(sources, read, graph);
+    if (components.length > 1) {
+      const summary = components.map(comp => comp[0]).join(', ');
+      fail('screen_sources_bundled', DEFAULT_SCREENS_FILE, `${screen.screenId}/${screen.stateId} の1枠に独立した画面ファイルが${components.length}件まとめられています（${summary}）。1画面1登録へ分けてください`);
+    }
   }
 
   // Features: every screen the product declares must be touchable.
@@ -180,6 +280,31 @@ export function checkStorybook({ config, baseConfig = null, manifest, files, rea
     }
   }
 
+  // A new state reaches a screen without the screen's file changing, so every edited source counts here.
+  const isApp = path => path.startsWith(`${gate.packageRoot}/lib/`) && path.endsWith('.dart') && !path.endsWith('.g.dart') && !storyText.has(path) && path !== gate.storyEntry;
+  const edited = (changes ?? []).map(change => change.path).filter(isApp);
+  const states = statesAdded(edited.map(path => read(path) ?? ''), edited.map(path => readBase(path) ?? ''));
+  const app = new Map(edited.length ? files.filter(isApp).map(path => [path, read(path) ?? '']) : []);
+  const stories = new Map([gate.storyEntry, ...storyFiles].filter(path => storyClosure.has(path)).map(path => [path, read(path) ?? '']));
+  const undrawn = states.length ? undrawnStates(states, { app, stories: new Map([...stories].map(([path, text]) => [path, dartCode(text)])), isScreen: path => matchAnyGlob(gate.uiGlobs, path) }) : [];
+  for (const { path, state } of undrawn) {
+    fail('state_never_drawn', path, `この変更で増えた状態 ${state} で表示が変わるのに、その状態を描くストーリーがありません。見本にない状態は撮影も審査もされず、最初に見るのが利用者になります。${state} を渡すストーリーを作り、${DEFAULT_SCREENS_FILE} に登録してください`);
+  }
+  const sourcesOf = load => new Map(edited.map(path => [path, load(path) ?? '']));
+  for (const { path, text } of edited.length ? unshownTexts(sourcesOf(read), sourcesOf(readBase), app) : []) {
+    fail('text_never_shown', path, `この変更は ${text} に利用者向けの文を入れますが、その文を表示する画面がありません。動きだけが先に届き、利用者は理由の分からない画面を見ることになります。同じ変更で画面に表示し、その状態のストーリーを ${DEFAULT_SCREENS_FILE} に登録してください。表示を次の変更へ回すなら、説明が要る動きも一緒に回してください`);
+  }
+
+  // Whole app, because a page may be drawn in place somewhere else. Judged for the pages this change draws or newly opens.
+  if (uiChanged) {
+    const redrawn = path => changed.has(path) && dartCode(app.get(path)) !== dartCode(readBase(path));
+    for (const page of unseenPages(app, stories)) {
+      const newlyOpened = page.openedFrom.some(path => redrawn(path) && !new RegExp(`\\b${page.name}\\b`).test(dartCode(readBase(path))));
+      if (!redrawn(page.path) && !newlyOpened) continue;
+      fail('page_never_shown', page.path, `${page.name} を表示するストーリーがありません。別の画面の sources に載せても、撮影されるのはその画面だけで、${page.name} は「変化なし」のまま審査されずに届きます。${page.name} を組み立てるストーリーを作り、${DEFAULT_SCREENS_FILE} に登録してください`);
+    }
+  }
+
   const buildInputs = [`${gate.packageRoot}/pubspec.*`, `${gate.packageRoot}/web/**`, `${gate.packageRoot}/assets/**`, DEFAULT_SCREENS_FILE, ...gate.verifyGlobs];
   const verify = changes === null || uiChanged || findings.length > 0
     || [...changed].some(path => storyClosure.has(path) || matchAnyGlob(gate.storyGlobs, path) || matchAnyGlob(buildInputs, path));
@@ -202,9 +327,13 @@ export function readRepository(root, { base = null, head = null } = {}) {
       return cache.get(path);
     };
   };
+  const diskCache = new Map();
   const disk = path => {
-    const absolute = join(root, path);
-    return existsSync(absolute) ? readFileSync(absolute, 'utf8') : null;
+    if (!diskCache.has(path)) {
+      const absolute = join(root, path);
+      diskCache.set(path, existsSync(absolute) ? readFileSync(absolute, 'utf8') : null);
+    }
+    return diskCache.get(path);
   };
   const files = head ? nulList(git(root, ['ls-tree', '-r', '-z', '--name-only', head]))
     : nulList(git(root, ['ls-files', '-z', '-co', '--exclude-standard']));

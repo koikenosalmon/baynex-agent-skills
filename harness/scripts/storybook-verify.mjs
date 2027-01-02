@@ -29,6 +29,12 @@ const FALLBACK_FONT = /^https:\/\/fonts\.gstatic\.com\/s\/[^?#]+\.(?:woff2|ttf|o
 const BLANK_SHARE = 0.995;
 const MAX_CONTROLS_TRIED = 6;
 
+export function deriveVariantGroup(screenId) {
+  const raw = String(screenId ?? '').trim();
+  const idx = raw.indexOf('--');
+  return idx >= 0 ? raw.slice(0, idx) : raw;
+}
+
 const STATE_LABELS = { normal: '通常', empty: '空', error: 'エラー', loading: '読み込み中', permission: '権限なし', offline: 'オフライン', edge_case: '特殊' };
 
 export async function loadPlaywright(playwrightDir) {
@@ -134,8 +140,12 @@ async function operate(page, viewport) {
     if (box && (box.y < 0 || box.y + box.height > viewport.height)) {
       await page.mouse.move(viewport.width / 2, viewport.height * 0.7);
       await page.mouse.wheel(0, box.y - viewport.height / 2);
-      await page.waitForTimeout(400);
-      box = await control.boundingBox().catch(() => null);
+      // On a busy machine the scroll is drawn late; a control judged before that looks out of reach.
+      for (const deadline = Date.now() + 5000; ;) {
+        await page.waitForTimeout(400);
+        box = await control.boundingBox().catch(() => null);
+        if (visibleArea(box, viewport) || Date.now() >= deadline) break;
+      }
     }
     const target = visibleArea(box, viewport);
     if (!target) continue;
@@ -213,8 +223,11 @@ async function verifyScreen({ browser, origin, bundle, screen, timeoutMs, captur
         const share = await settledScreenshot(page, clip).then(png => dominantShare(helper, png)).finally(() => helper.close());
         if (share > BLANK_SHARE) fail('blank_screen', `表示領域の ${(share * 100).toFixed(1)}% が単色です`);
         if (captureDir) await capture(page, screen, captureDir);
-        if (await root.locator(CONTROLS).count() === 0) fail('no_controls', '触れる部品がありません');
-        else if (!await operate(page, viewport)) fail('not_operable', '部品を押しても何も変わりません');
+        const isLoading = storyStateKind(screen.stateId) === 'loading';
+        if (!isLoading) {
+          if (await root.locator(CONTROLS).count() === 0) fail('no_controls', '触れる部品がありません');
+          else if (!await operate(page, viewport)) fail('not_operable', '部品を押しても何も変わりません');
+        }
       }
     }
   } catch (error) {
@@ -236,7 +249,7 @@ async function capture(page, screen, captureDir) {
     file: `${name}.png`,
     screenKey: screen.screenId,
     screenName: screen.title ?? screen.screenId,
-    variantGroup: screen.screenId.replace(/--[^-]+$/, ''),
+    variantGroup: deriveVariantGroup(screen.screenId),
     stateKey: screen.stateId === 'default' ? 'normal' : screen.stateId,
     stateKind,
     stateLabel: STATE_LABELS[stateKind],

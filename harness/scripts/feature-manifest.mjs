@@ -22,23 +22,66 @@ import {
 } from './feature-sync-client.mjs';
 
 export const FEATURE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const USE_CASE_CODE_PREFIX_RE = /^(?:[A-Za-z]{0,4}\d{1,3}[A-Za-z]?)\s*[｜|:：\-_]/u;
+const USE_CASE_PAREN_SUFFIX_RE = /\s*[（(][^）)]*[）)]\s*$/u;
+const USER_STORY_PARTICLE_RE = /(?:は|が|を|から|へ|に|で|と)/u;
+const USER_STORY_ACTION_RE = /(?:できる|見られる|戻れる|比べられる|入れられる|見つけられる|保存できる|送れる|受け取|選べる|作れる|開ける|試せる|始められる|続けられる|確認|比較|振り返|依頼|相談|管理|設定|保存|完了|防ぐ|守る|残す|保つ|把握|判断|片付け|決める|始める|終える|進む|確かめる|伝える|見つける|止める|入れる|出す|出せる|見せる|使う|切替|切り替|拡大|登録|更新|削除|解約|払う|支払|申し込|申請|承認|差し戻|返信|検索|絞り込|並べる|見る|開く|閉じる|撮る|読む|書く|学ぶ|直す|変える|選ぶ|作る|送る|届く|受ける|渡す|得る|知る|動く|走る|戻す|進める|合わせる|つながる|つなげる|反映する|照合する|検知する|見返す)/u;
+const COARSE_NOUN_SUFFIX_RE = /(?:画面|一覧|カタログ|ワークスペース|ダッシュボード|ホーム|管理|設定画面|メニュー|機能|タブ|詳細|結果|ページ|基盤|運用|監視|制御)$/u;
+
+function normalizeUseCaseComparison(value) {
+  return String(value || '')
+    .normalize('NFKC')
+    .trim()
+    .replace(USE_CASE_CODE_PREFIX_RE, '')
+    .replace(USE_CASE_PAREN_SUFFIX_RE, '')
+    .replace(/[\s・／/&＆:：()[\]_-]+/gu, '')
+    .toLowerCase();
+}
+
+/** True when a use-case title reads as a concrete user action rather than a bare feature name. */
+export function isUserStoryTitle(title) {
+  const clean = String(title || '').trim();
+  if (clean.length < 5) return false;
+  if (USE_CASE_CODE_PREFIX_RE.test(clean)) return false;
+  if (COARSE_NOUN_SUFFIX_RE.test(clean)) return false;
+  return USER_STORY_PARTICLE_RE.test(clean) && USER_STORY_ACTION_RE.test(clean);
+}
+
+/** Returns a short failure reason code when a use-case title is a coarse feature name, or null if valid. */
+export function useCaseTitleIssue(title, { featureTitles = [], majorTitles = [] } = {}) {
+  const clean = String(title || '').trim();
+  if (!clean) return 'empty';
+  if (clean.length < 5) return 'too_short';
+  if (USE_CASE_CODE_PREFIX_RE.test(clean)) return 'feature_code_prefix';
+  const norm = normalizeUseCaseComparison(clean);
+  if (!norm) return 'empty';
+  for (const label of [...featureTitles, ...majorTitles]) {
+    const labelNorm = normalizeUseCaseComparison(label);
+    if (labelNorm && norm === labelNorm) return 'matches_feature_title';
+  }
+  if (!isUserStoryTitle(clean)) return 'missing_user_action';
+  return null;
+}
+
 export const ARCHETYPES = Object.freeze(['interactive_ui', 'static_ui', 'backend_api', 'platform_infra']);
 export const LIFECYCLES = Object.freeze(['active', 'gated', 'planned', 'deprecated']);
 export const UI_STATE_KINDS = Object.freeze(['normal', 'empty', 'error', 'loading', 'permission', 'offline', 'edge_case']);
 export const SURFACE_KINDS = Object.freeze(['mobile', 'web', 'desktop', 'api', 'worker', 'cli', 'pipeline', 'other']);
 
 export function normalizeStateKind(raw) {
-  const val = String(raw || 'normal').trim().toLowerCase();
+  const val = String(raw || 'normal').trim().toLowerCase().replaceAll('-', '_');
   if (val === 'permission_denied') return 'permission';
   return UI_STATE_KINDS.includes(val) ? val : 'normal';
 }
 
-/** `card_error` and `default` style state ids mapped to the manifest's state kinds. */
+/** `card_error`, `loading-skeleton`, `edge-case`, and `default` style state ids mapped to the manifest's state kinds. */
 export function storyStateKind(stateId) {
   const id = String(stateId || '').toLowerCase();
-  if (UI_STATE_KINDS.includes(id)) return id;
-  if (id === 'permission_denied') return 'permission';
-  return UI_STATE_KINDS.find(kind => kind !== 'normal' && id.split(/[_.:-]/).includes(kind)) ?? 'normal';
+  const normalized = id.replaceAll('-', '_');
+  if (UI_STATE_KINDS.includes(normalized)) return normalized;
+  if (normalized === 'permission_denied' || normalized.split(/[_.:]/).includes('permission') && normalized.split(/[_.:]/).includes('denied')) return 'permission';
+  if (normalized.includes('edge_case')) return 'edge_case';
+  return UI_STATE_KINDS.find(kind => kind !== 'normal' && normalized.split(/[_.:]/).includes(kind)) ?? 'normal';
 }
 
 export function validateFeatureManifest(manifest) {
@@ -76,6 +119,9 @@ export function validateFeatureManifest(manifest) {
         surfaceIds.add(sid);
         if (typeof s === 'object' && s.kind && !SURFACE_KINDS.includes(String(s.kind))) {
           warnings.push(`surfaces[${i}].unknown_kind:${s.kind}`);
+        }
+        if (typeof s === 'object' && s.retired !== undefined && !(s.retired?.testKind && s.retired?.reason && /^\d{4}-\d{2}-\d{2}$/.test(s.retired?.since || ''))) {
+          errors.push(`surfaces[${i}].retired_needs_since_reason_testKind`);
         }
       }
     }
@@ -290,7 +336,7 @@ export function scaffoldFeatureManifest({
         archetype: 'interactive_ui',
         lifecycle: 'active',
         surfaces: [surfaceObjs[0]?.id || 'app'],
-        expectedUiStates: ['normal', 'error', 'empty'],
+        expectedUiStates: ['normal', 'loading', 'empty', 'error'],
         match: {
           screenKeys: ['home-*', 'main-*'],
           sourceGlobs: ['src/features/**', 'lib/features/**'],
@@ -410,6 +456,15 @@ export async function syncFeatureManifestToBaynex({
   if (specIndexPath) {
     specIndex = await loadSpecIndexItems(resolve(cwd, specIndexPath), manifest);
     payload.specIndexItems = specIndex.items;
+  }
+  try {
+    const { extractProjectScreenTransitions } = await import('./screen-transitions.mjs');
+    const tr = await extractProjectScreenTransitions({ cwd, manifestPath });
+    if (tr?.ok && !tr.skipped && Array.isArray(tr.transitions)) {
+      payload.screenTransitions = tr.transitions;
+    }
+  } catch {
+    // Repositories without Dart/storybook-screens skip screen transition sync cleanly.
   }
 
   if (dryRun) {
