@@ -338,3 +338,133 @@ test('sample data, comments, other paths and files outside the Storybook are not
   }
   assert.deepEqual(codes(judge({ edits: { 'app/lib/storybook/unused.dart': "const id = 'demo-home/draft';\n" } })), []);
 });
+
+const PLAN = 'app/lib/features/plan/domain/plan.dart';
+const PANEL = 'app/lib/features/plan/plan_panel.dart';
+const PLAN_STORY = `${baseFiles()[HOME_STORY]}final plan = Plan(provider: Provider.stripe);\n`;
+const planOf = (values, flag = '') => `enum Provider {\n  ${values.join(',\n  ')};\n\n  String get displayName => switch (this) { _ => '' };\n}\nclass Plan {\n  const Plan({required this.provider${flag && `, this.${flag} = false`}});\n  final Provider provider;\n${flag && `  final bool ${flag};\n`}}\n`;
+const panelOf = child => widget('PlanPanel', "import 'domain/plan.dart';").replace("const Text('PlanPanel')", child).replace('{\n', '{\n  final Plan plan;\n');
+const WITH_LABEL = panelOf("Text('現在 ${plan.provider.displayName} で契約中です')");
+/** The product already has the plan panel and a story of it. `edits` is what the pull request changes. */
+const judgePlan = (edits, { screen = WITH_LABEL, story = PLAN_STORY, model = planOf(['none', 'stripe']) } = {}) => {
+  const before = { ...baseFiles(), [PLAN]: model, [PANEL]: screen, [HOME_STORY]: story };
+  const after = { ...before, ...edits };
+  const config = baseConfig();
+  config.screens[0].sources.push(PANEL);
+  return checkStorybook({
+    config, manifest: baseManifest(), body: REASON, files: Object.keys(after), read: path => after[path] ?? null, readBase: path => before[path] ?? null,
+    changes: Object.keys(edits).map(path => ({ path, status: path in before ? 'M' : 'A' })),
+  });
+};
+
+test('NEGATIVE: a new kind of state that a screen draws is rejected until a story has it, though no screen file changed', () => {
+  const promo = { [PLAN]: planOf(['none', 'stripe', 'promo']) };
+  const undrawn = judgePlan(promo);
+  assert.deepEqual(codes(undrawn), ['state_never_drawn']);
+  assert.equal(undrawn.findings[0].path, PANEL);
+  assert.match(undrawn.findings[0].message, /Provider\.promo/);
+  // A comment in a story draws nothing.
+  assert.deepEqual(codes(judgePlan({ ...promo, [HOME_STORY]: `${PLAN_STORY}// Provider.promo\n` })), ['state_never_drawn']);
+  assert.deepEqual(codes(judgePlan({ ...promo, [HOME_STORY]: `${PLAN_STORY}final promo = Plan(provider: Provider.promo);\n` })), []);
+  // A story may hold the value as the server sends it.
+  const wire = { [PLAN]: planOf(['none', 'stripe', 'appStore']) };
+  assert.deepEqual(codes(judgePlan({ ...wire, [HOME_STORY]: `${PLAN_STORY}const response = {'provider': 'app_store'};\n` })), []);
+  // By name or by `switch`, it is drawn all the same.
+  for (const child of ['plan.provider == Provider.promo ? const Text(\'適用中\') : const SizedBox()', 'switch (plan.provider) { Provider.stripe => const Text(\'契約中\'), _ => const SizedBox() }']) {
+    assert.deepEqual(codes(judgePlan(promo, { screen: panelOf(child) })), ['state_never_drawn'], child);
+  }
+});
+
+test('a new kind that changes no screen, an old gap and a value written into the screen are not rejected', () => {
+  const promo = { [PLAN]: planOf(['none', 'stripe', 'promo']) };
+  assert.deepEqual(codes(judgePlan(promo, { screen: panelOf("const Text('プラン')") })), []);
+  assert.deepEqual(codes(judgePlan(promo, { screen: panelOf('Badge(kind: Provider.promo)') })), []);
+  assert.deepEqual(codes(judgePlan({ [PLAN]: `${planOf(['none', 'stripe', 'promo'])}class Other {}\n` }, { model: planOf(['none', 'stripe', 'promo']) })), []);
+});
+
+const NOTICE = 'app/lib/features/plan/domain/plan_view.dart';
+const NOTICE_LOGIC = 'app/lib/features/plan/plan_controller.dart';
+const noticeView = (extra = '') => `class PlanView {
+  const PlanView({this.notice = ''});
+  final String notice;
+  PlanView copyWith({String? notice}) => PlanView(notice: notice ?? this.notice);
+  @override
+  bool operator ==(Object other) => other is PlanView && notice == other.notice;
+  @override
+  int get hashCode => Object.hash(PlanView, notice);
+${extra}}
+`;
+const noticeLogic = (body = '') => `import 'domain/plan_view.dart';
+class PlanController {
+  PlanView view = const PlanView();
+  void change(String club, bool own) {
+    ${body}
+  }
+  void clear() {
+    if (view.notice.isEmpty) return;
+    view = view.copyWith(notice: '');
+  }
+}
+`;
+const EXPLAINED = "final text = switch (own) { false => '$club用の課題が未登録です。今の課題で続けます', _ => '' };\n    view = view.copyWith(notice: text);";
+/** The view already has an empty place for a notice. `edits` is what the pull request changes. */
+const judgeNotice = (edits, { screen = widget('PlanPanel'), model = noticeView() } = {}) => {
+  const before = { ...baseFiles(), [NOTICE]: model, [NOTICE_LOGIC]: noticeLogic(), [PANEL]: screen };
+  const after = { ...before, ...edits };
+  const config = baseConfig();
+  config.screens[0].sources.push(PANEL);
+  return checkStorybook({
+    config, manifest: baseManifest(), body: REASON, files: Object.keys(after), read: path => after[path] ?? null, readBase: path => before[path] ?? null,
+    changes: Object.keys(edits).map(path => ({ path, status: path in before ? 'M' : 'A' })),
+  });
+};
+
+test('NEGATIVE: words that explain a new behaviour are rejected while no screen shows them, though no screen file changed', () => {
+  const behaviour = { [NOTICE_LOGIC]: noticeLogic(EXPLAINED) };
+  const silent = judgeNotice(behaviour);
+  assert.deepEqual(codes(silent), ['text_never_shown']);
+  assert.equal(silent.findings[0].path, NOTICE_LOGIC);
+  assert.match(silent.findings[0].message, /PlanView\.notice/);
+  // Written in place, and with the field added by the same change.
+  assert.deepEqual(codes(judgeNotice({ [NOTICE]: noticeView(), [NOTICE_LOGIC]: noticeLogic("view = view.copyWith(notice: own ? '' : '課題が未登録です');") }, { model: 'class PlanView {}\n' })), ['text_never_shown']);
+  // A comment in a screen shows nothing.
+  assert.deepEqual(codes(judgeNotice(behaviour, { screen: `${widget('PlanPanel')}// view.notice\n` })), ['text_never_shown']);
+});
+
+test('words that reach a screen, or go somewhere else, are not rejected', () => {
+  const behaviour = { [NOTICE_LOGIC]: noticeLogic(EXPLAINED) };
+  const shows = child => widget('PlanPanel').replace("const Text('PlanPanel')", child);
+  for (const child of ['Text(view.notice)', "Text('案内 ${view.notice}')", 'if (view.notice.isNotEmpty) Banner(view)']) {
+    assert.deepEqual(codes(judgeNotice(behaviour, { screen: shows(child) })), [], child);
+  }
+  // Through a getter of the view, or sent to the server.
+  assert.deepEqual(codes(judgeNotice(behaviour, { model: noticeView('  String get message => notice.trim();\n') })), []);
+  assert.deepEqual(codes(judgeNotice(behaviour, { model: noticeView("  Map<String, Object> toJson() => {'notice': notice};\n") })), []);
+  // Nothing to read: a code, an empty text, a comment.
+  for (const body of ["view = view.copyWith(notice: 'club_missing');", "view = view.copyWith(notice: ''); // 案内を消す"]) {
+    assert.deepEqual(codes(judgeNotice({ [NOTICE_LOGIC]: noticeLogic(body) })), [], body);
+  }
+  // A gap from before this change stops nobody else.
+  const old = { ...baseFiles(), [NOTICE]: noticeView(), [NOTICE_LOGIC]: noticeLogic(EXPLAINED) };
+  const later = { ...old, [NOTICE_LOGIC]: `${old[NOTICE_LOGIC]}class Other {}\n` };
+  assert.deepEqual(codes(checkStorybook({
+    config: baseConfig(), manifest: baseManifest(), body: REASON, files: Object.keys(later), read: path => later[path] ?? null, readBase: path => old[path] ?? null,
+    changes: [{ path: NOTICE_LOGIC, status: 'M' }],
+  })), []);
+});
+
+test('NEGATIVE: a new yes/no field that splits a screen is rejected while the stories give one side only', () => {
+  const screen = panelOf("plan.canceled ? const Text('解約予約中') : const Text('利用中')");
+  const added = { [PLAN]: planOf(['none', 'stripe'], 'canceled') };
+  const undrawn = judgePlan(added, { screen });
+  assert.deepEqual(codes(undrawn), ['state_never_drawn']);
+  assert.match(undrawn.findings[0].message, /Plan\(canceled: true\)/);
+  const withStory = text => codes(judgePlan({ ...added, [HOME_STORY]: `${PLAN_STORY}${text}\n` }, { screen }));
+  assert.deepEqual(withStory('final off = Plan(provider: Provider.stripe, canceled: false);'), ['state_never_drawn']);
+  assert.deepEqual(withStory('final on = Plan(provider: Provider.stripe, canceled: true);'), []);
+  assert.deepEqual(withStory('Plan of(bool canceled) => Plan(provider: Provider.stripe, canceled: canceled);'), []);
+  // Another class with a field of the same name says nothing about this one.
+  assert.deepEqual(withStory('final other = Booking(canceled: true);'), ['state_never_drawn']);
+  // Handing the field on is not a choice between two pictures.
+  assert.deepEqual(codes(judgePlan(added, { screen: panelOf('Child(canceled: plan.canceled)') })), []);
+});

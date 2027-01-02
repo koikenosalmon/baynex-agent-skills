@@ -18,6 +18,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } 
 import { join, posix, resolve } from 'node:path';
 import { loadScreensConfig } from './baynex-storybook-sync.mjs';
 import { unseenPages } from './dart-source.mjs';
+import { statesAdded, undrawnStates, unshownTexts } from './dart-states.mjs';
 import { loadAndValidateManifest, resolveFeatureKeys, storyStateKind } from './feature-manifest.mjs';
 import { DEFAULT_MANIFEST_PATH, isCliEntrypoint, matchAnyGlob } from './feature-sync-client.mjs';
 
@@ -279,11 +280,23 @@ export function checkStorybook({ config, baseConfig = null, manifest, files, rea
     }
   }
 
+  // A new state reaches a screen without the screen's file changing, so every edited source counts here.
+  const isApp = path => path.startsWith(`${gate.packageRoot}/lib/`) && path.endsWith('.dart') && !path.endsWith('.g.dart') && !storyText.has(path) && path !== gate.storyEntry;
+  const edited = (changes ?? []).map(change => change.path).filter(isApp);
+  const states = statesAdded(edited.map(path => read(path) ?? ''), edited.map(path => readBase(path) ?? ''));
+  const app = new Map(edited.length ? files.filter(isApp).map(path => [path, read(path) ?? '']) : []);
+  const stories = new Map([gate.storyEntry, ...storyFiles].filter(path => storyClosure.has(path)).map(path => [path, read(path) ?? '']));
+  const undrawn = states.length ? undrawnStates(states, { app, stories: new Map([...stories].map(([path, text]) => [path, dartCode(text)])), isScreen: path => matchAnyGlob(gate.uiGlobs, path) }) : [];
+  for (const { path, state } of undrawn) {
+    fail('state_never_drawn', path, `この変更で増えた状態 ${state} で表示が変わるのに、その状態を描くストーリーがありません。見本にない状態は撮影も審査もされず、最初に見るのが利用者になります。${state} を渡すストーリーを作り、${DEFAULT_SCREENS_FILE} に登録してください`);
+  }
+  const sourcesOf = load => new Map(edited.map(path => [path, load(path) ?? '']));
+  for (const { path, text } of edited.length ? unshownTexts(sourcesOf(read), sourcesOf(readBase), app) : []) {
+    fail('text_never_shown', path, `この変更は ${text} に利用者向けの文を入れますが、その文を表示する画面がありません。動きだけが先に届き、利用者は理由の分からない画面を見ることになります。同じ変更で画面に表示し、その状態のストーリーを ${DEFAULT_SCREENS_FILE} に登録してください。表示を次の変更へ回すなら、説明が要る動きも一緒に回してください`);
+  }
+
   // Whole app, because a page may be drawn in place somewhere else. Judged for the pages this change draws or newly opens.
   if (uiChanged) {
-    const inApp = files.filter(path => path.startsWith(`${gate.packageRoot}/lib/`) && path.endsWith('.dart') && !path.endsWith('.g.dart') && !storyText.has(path) && path !== gate.storyEntry);
-    const app = new Map(inApp.map(path => [path, read(path) ?? '']));
-    const stories = new Map([gate.storyEntry, ...storyFiles].filter(path => storyClosure.has(path)).map(path => [path, read(path) ?? '']));
     const redrawn = path => changed.has(path) && dartCode(app.get(path)) !== dartCode(readBase(path));
     for (const page of unseenPages(app, stories)) {
       const newlyOpened = page.openedFrom.some(path => redrawn(path) && !new RegExp(`\\b${page.name}\\b`).test(dartCode(readBase(path))));
