@@ -43,6 +43,11 @@ on:
         required: false
         type: string
         default: "ubicloud-standard-2"
+      timeout-minutes:
+        description: Minutes before the sync job is stopped (raise it when checkout and dependency install are slow on the runner)
+        required: false
+        type: number
+        default: 25
       setup-command:
         description: Optional shell command run once before spec-index-command and test-command (for example npm ci)
         required: false
@@ -165,7 +170,7 @@ permissions:
 jobs:
   sync-5pillars:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       tests-passed: ${{ steps.tests.outputs.passed }}
       tests-failed: ${{ steps.tests.outputs.failed }}

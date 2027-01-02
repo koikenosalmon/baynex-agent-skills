@@ -51,3 +51,9 @@ test('the reusable workflow does not hide a failing test command or a missing re
   assert.match(workflow, /bash -eo pipefail -c "\$BAYNEX_SETUP_COMMAND"/);
   assert.match(workflow, /title=test_report_missing/);
 });
+
+test('the reusable sync keeps its 25 minute limit unless the caller asks for another one', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/feature-5pillars-sync.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /\n      timeout-minutes:\n(?: {8}.*\n)*? {8}type: number\n {8}default: 25\n/);
+  assert.match(workflow, /\n    timeout-minutes: \$\{\{ inputs\.timeout-minutes \}\}\n/);
+});
